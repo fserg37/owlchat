@@ -1,11 +1,13 @@
 import { ChatRoom } from "./room";
-import { parseDefaultRooms, sanitizeRoom } from "./protocol";
+import { SUPPORTED_LANGS, normalizeLang, parseDefaultRooms, sanitizeRoom } from "./protocol";
+import { translateText } from "./translate";
 import { renderWebHtml } from "./web";
 
 export { ChatRoom };
 
 export interface Env {
   CHAT_ROOMS: DurableObjectNamespace<ChatRoom>;
+  AI?: Ai;
   DEFAULT_ROOMS?: string;
   MAX_MESSAGE_LENGTH?: string;
   ALLOWED_ORIGINS?: string;
@@ -14,7 +16,7 @@ export interface Env {
 
 function isOriginAllowed(request: Request, env: Env): boolean {
   const origin = request.headers.get("Origin");
-  if (!origin) return true; // native clients without Origin header
+  if (!origin) return true;
   const allowed = env.ALLOWED_ORIGINS?.trim();
   if (!allowed) {
     try {
@@ -34,7 +36,7 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Referrer-Policy": "no-referrer",
   "Cache-Control": "no-store",
   "Content-Security-Policy":
-    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
 };
 
 export default {
@@ -46,10 +48,46 @@ export default {
         {
           ok: true,
           service: "owlchat",
-          version: "1.0.0",
+          version: "1.1.0",
           rooms: parseDefaultRooms(env.DEFAULT_ROOMS),
+          languages: SUPPORTED_LANGS.length,
+          aiBound: Boolean(env.AI),
         },
         { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    if (url.pathname === "/translate") {
+      if (request.method === "OPTIONS") {
+        return new Response(null, {
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type",
+          },
+        });
+      }
+      if (request.method !== "POST") {
+        return Response.json({ ok: false, error: "method_not_allowed" }, { status: 405 });
+      }
+      let body: { text?: string; target?: string; source?: string };
+      try {
+        body = (await request.json()) as { text?: string; target?: string; source?: string };
+      } catch {
+        return Response.json({ ok: false, error: "invalid_json" }, { status: 400 });
+      }
+      const target = normalizeLang(body.target);
+      if (!target || typeof body.text !== "string" || !body.text.trim()) {
+        return Response.json({ ok: false, error: "invalid_params" }, { status: 400 });
+      }
+      const res = await translateText(env, body.text.slice(0, 1000), target, body.source);
+      if (!res) {
+        return Response.json({ ok: false, error: "translate_failed" }, { status: 502 });
+      }
+      return Response.json(
+        { ok: true, ...res },
+        { headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" } },
       );
     }
 

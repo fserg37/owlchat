@@ -12,7 +12,8 @@ Endpoint: `wss://<your-worker>/ws?room=<slug>`
 
 | `type` | Fields | Description |
 |---|---|---|
-| `input` | `text: string`, `clientId?: string`, `replyTo?: number` | Sends a chat message or slash command (`/nick`, `/me`, `/users`, `/rooms`, `/topic`, `/ping`, `/help`, `/kick`, `/mute`, `/auth`). |
+| `input` | `text: string`, `imageUrl?: string`, `clientId?: string`, `replyTo?: number` | Sends a chat message (with optional `https://` image URL) or slash command (`/nick`, `/me`, `/lang`, `/users`, `/rooms`, `/join`, `/topic`, `/ping`, `/help`, `/kick`, `/mute`, `/auth`). |
+| `set_lang` | `lang: string` | Sets target auto-translation language (one of 50 ISO codes, or `""` to disable). |
 | `restore_nick` | `nick: string` | Sent once after `hello` to reclaim a preferred nickname. |
 | `restore_auth` | `token: string` | Sent once after `hello` with the client's opaque `authorToken` so edit/delete ownership persists across reconnects. Server hashes it with SHA-256 and never stores or broadcasts the raw token. |
 | `resume_moderation` | `token: string` | Sent once after `hello` if the client holds a previous `resumeToken`. |
@@ -28,7 +29,9 @@ Endpoint: `wss://<your-worker>/ws?room=<slug>`
 | `type` | Fields | Description |
 |---|---|---|
 | `hello` | `session`, `room`, `topic`, `nick`, `latestId`, `history[]`, `users[]`, `rooms[]`, `authorToken`, `resumeToken`, `isAdmin` | Sent immediately after WebSocket upgrade. `history` contains up to the latest 50 messages (oldest → newest). |
-| `event` | `id`, `room`, `kind` (`"message"` \| `"action"` \| `"system"`), `nick`, `text`, `time`, `replyTo?`, `replyNick?`, `replyPreview?`, `editedAt?`, `deleted?`, `reactions?`, `mine?`, `clientId?` | Broadcast for every new message, `/me` action, or room system event. |
+| `event` | `id`, `room`, `kind` (`"message"` \| `"action"` \| `"system"`), `nick`, `text`, `imageUrl?`, `time`, `replyTo?`, `replyNick?`, `replyPreview?`, `editedAt?`, `deleted?`, `reactions?`, `mine?`, `clientId?` | Broadcast for every new message, `/me` action, or room system event. |
+| `translation` | `id: number`, `lang: string`, `source: string`, `text: string` | Cached auto-translation sent to sockets with matching `set_lang`. |
+| `lang_set` | `lang: string` | Confirms active translation language. |
 | `ack` | `clientId`, `status` (`"accepted"` \| `"rejected"`), `id?`, `reason?` | Private delivery confirmation (`muted`, `rate_limited`, `too_long`, `empty`, `invalid_reply`). |
 | `history_page` | `beforeId`, `items[]`, `hasMore` | Response to `history_before`. |
 | `reaction` | `messageId`, `reactions: Record<string, string[]>` | Updated reaction map `{ "👍": ["Alice", "Bob"] }` for a message. |

@@ -3,12 +3,22 @@ export const MAX_MESSAGE_LENGTH = 1000;
 export const MAX_CLIENT_ID_LENGTH = 64;
 export const MAX_TOPIC_LENGTH = 160;
 export const MAX_EMOJI_LENGTH = 8;
+export const MAX_URL_LENGTH = 512;
 export const HISTORY_DEFAULT_LIMIT = 50;
 export const HISTORY_MAX_LIMIT = 50;
 
 export const DEFAULT_ROOMS = ["general", "dev", "random", "ru"] as const;
-
 export const QUICK_REACTIONS = ["👍", "❤️", "😂", "🔥", "👀", "✅", "🎉", "🚀"] as const;
+
+export const SUPPORTED_LANGS = [
+  "en", "ru", "kk", "uk", "be", "uz", "ky", "az", "hy", "ka",
+  "tr", "de", "fr", "es", "pt", "it", "nl", "pl", "cs", "sk",
+  "ro", "bg", "sr", "hr", "sl", "hu", "el", "sv", "no", "da",
+  "fi", "et", "lv", "lt", "zh", "ja", "ko", "vi", "th", "id",
+  "ms", "tl", "hi", "bn", "ur", "ar", "fa", "he", "sw", "ca",
+] as const;
+
+const LANG_SET = new Set<string>(SUPPORTED_LANGS);
 
 export type EventKind = "message" | "action" | "system";
 
@@ -19,6 +29,7 @@ export interface ChatEvent {
   kind: EventKind;
   nick: string;
   text: string;
+  imageUrl?: string | null;
   time: number;
   replyTo?: number | null;
   replyNick?: string | null;
@@ -37,6 +48,7 @@ export type StoredMessageRow = {
   nick: string;
   author_id: string | null;
   text: string;
+  image_url: string | null;
   reply_to: number | null;
   reply_nick: string | null;
   reply_preview: string | null;
@@ -46,10 +58,11 @@ export type StoredMessageRow = {
 };
 
 export type ClientPacket =
-  | { type: "input"; text: string; clientId?: string; replyTo?: number }
+  | { type: "input"; text: string; imageUrl?: string; clientId?: string; replyTo?: number }
   | { type: "restore_nick"; nick: string }
   | { type: "restore_auth"; token: string }
   | { type: "resume_moderation"; token: string }
+  | { type: "set_lang"; lang: string }
   | { type: "react"; messageId: number; emoji: string }
   | { type: "edit"; messageId: number; text: string }
   | { type: "delete"; messageId: number }
@@ -61,6 +74,31 @@ const ROOM_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/;
 const NICK_BAD_RE = /[\s\p{Cc}\p{Cf}]/u;
 const CLIENT_ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+const IMAGE_URL_RE = /https:\/\/[^\s<>"]+\.(?:png|jpe?g|gif|webp|svg)(?:\?[^\s<>"]*)?/i;
+
+export function normalizeLang(raw: string | null | undefined): string {
+  if (!raw) return "";
+  const cleaned = raw.trim().toLowerCase().split(/[-_]/)[0] ?? "";
+  return LANG_SET.has(cleaned) ? cleaned : "";
+}
+
+export function sanitizeHttpsUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_URL_LENGTH) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function extractFirstImageUrl(text: string): string | null {
+  const m = text.match(IMAGE_URL_RE);
+  return m ? sanitizeHttpsUrl(m[0]) : null;
+}
 
 export function sanitizeRoom(raw: string | null | undefined): string {
   const cleaned = (raw ?? "general").trim().toLowerCase().replace(/^#+/, "");

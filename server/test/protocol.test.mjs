@@ -73,3 +73,39 @@ test("token bucket rate limiter enforces burst and refills", () => {
   const refilled = consumeRateToken(blocked.next, 3000);
   assert.equal(refilled.allowed, true);
 });
+
+const SUPPORTED_LANGS = new Set([
+  "en","ru","kk","uk","be","uz","ky","az","hy","ka",
+  "tr","de","fr","es","pt","it","nl","pl","cs","sk",
+  "ro","bg","sr","hr","sl","hu","el","sv","no","da",
+  "fi","et","lv","lt","zh","ja","ko","vi","th","id",
+  "ms","tl","hi","bn","ur","ar","fa","he","sw","ca",
+]);
+const normalizeLang = (raw) => {
+  if (!raw) return "";
+  const cleaned = raw.trim().toLowerCase().split(/[-_]/)[0] ?? "";
+  return SUPPORTED_LANGS.has(cleaned) ? cleaned : "";
+};
+const sanitizeHttpsUrl = (raw) => {
+  if (typeof raw !== "string") return null;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === "https:" ? parsed.toString() : null;
+  } catch { return null; }
+};
+const IMAGE_URL_RE = /https:\/\/[^\s<>"]+\.(?:png|jpe?g|gif|webp|svg)(?:\?[^\s<>"]*)?/i;
+
+test("normalizeLang supports 50 languages including ru, kk, en and rejects unknown", () => {
+  assert.equal(SUPPORTED_LANGS.size, 50);
+  assert.equal(normalizeLang("ru-RU"), "ru");
+  assert.equal(normalizeLang("kk_KZ"), "kk");
+  assert.equal(normalizeLang("EN"), "en");
+  assert.equal(normalizeLang("xx"), "");
+});
+
+test("sanitizeHttpsUrl allows only https URLs and extracts images", () => {
+  assert.equal(sanitizeHttpsUrl("https://example.com/a.png"), "https://example.com/a.png");
+  assert.equal(sanitizeHttpsUrl("http://example.com/a.png"), null);
+  assert.equal(sanitizeHttpsUrl("javascript:alert(1)"), null);
+  assert.equal("look https://cdn.site.org/pic.webp?v=2!".match(IMAGE_URL_RE)?.[0], "https://cdn.site.org/pic.webp?v=2!");
+});

@@ -20,6 +20,9 @@
       "new_sqlite_classes": ["ChatRoom"]
     }
   ],
+  "ai": {
+    "binding": "AI"
+  },
   "vars": {
     "DEFAULT_ROOMS": "general,dev,random,ru",
     "MAX_MESSAGE_LENGTH": "1000"

@@ -6,12 +6,15 @@ import {
   MAX_MESSAGE_LENGTH,
   MAX_TOPIC_LENGTH,
   consumeRateToken,
+  extractFirstImageUrl,
   isValidRoom,
   makePreview,
+  normalizeLang,
   parseDefaultRooms,
   parseSlashCommand,
   randomToken,
   sanitizeClientId,
+  sanitizeHttpsUrl,
   sanitizeRoom,
   sanitizeText,
   sha256Hex,
@@ -24,6 +27,7 @@ import {
   type RateState,
   type StoredMessageRow,
 } from "./protocol";
+import { translateText } from "./translate";
 
 interface SocketAttachment {
   socketId: string;
@@ -31,6 +35,7 @@ interface SocketAttachment {
   room: string;
   authorId: string;
   resumeToken: string;
+  lang: string;
   isAdmin: boolean;
   joinedAt: number;
   rate: RateState;
@@ -71,6 +76,7 @@ export class ChatRoom extends DurableObject<Env> {
         nick TEXT NOT NULL,
         author_id TEXT,
         text TEXT NOT NULL,
+        image_url TEXT,
         reply_to INTEGER,
         reply_nick TEXT,
         reply_preview TEXT,
@@ -85,6 +91,13 @@ export class ChatRoom extends DurableObject<Env> {
         PRIMARY KEY (message_id, emoji, nick)
       );
       CREATE INDEX IF NOT EXISTS idx_reactions_msg ON reactions(message_id);
+      CREATE TABLE IF NOT EXISTS translations (
+        message_id INTEGER NOT NULL,
+        lang TEXT NOT NULL,
+        text TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'auto',
+        PRIMARY KEY (message_id, lang)
+      );
       CREATE TABLE IF NOT EXISTS mutes (
         token TEXT PRIMARY KEY,
         until INTEGER NOT NULL,
@@ -95,6 +108,13 @@ export class ChatRoom extends DurableObject<Env> {
         value TEXT NOT NULL
       );
     `);
+
+    // Safe migration for rooms created with v1.0 schema.
+    try {
+      sql.exec("ALTER TABLE messages ADD COLUMN image_url TEXT");
+    } catch {
+      // column already exists
+    }
 
     const row = sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'session_id'").toArray()[0];
     if (row?.value) {
@@ -166,6 +186,78 @@ export class ChatRoom extends DurableObject<Env> {
     return this.getReactionsForMessages([messageId]).get(messageId) ?? {};
   }
 
+  private getCachedTranslation(messageId: number, lang: string): { text: string; source: string } | null {
+    const row = this.ctx.storage.sql
+      .exec<{ text: string; source: string }>(
+        "SELECT text, source FROM translations WHERE message_id = ? AND lang = ?",
+        messageId,
+        lang,
+      )
+      .toArray()[0];
+    return row ?? null;
+  }
+
+  private saveCachedTranslation(messageId: number, lang: string, text: string, source: string): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO translations (message_id, lang, text, source) VALUES (?, ?, ?, ?)",
+      messageId,
+      lang,
+      text,
+      source,
+    );
+  }
+
+  private async translateAndSendForSocket(ws: WebSocket, messageId: number, text: string, lang: string): Promise<void> {
+    if (!lang || !text.trim()) return;
+    const cached = this.getCachedTranslation(messageId, lang);
+    if (cached) {
+      if (cached.text.trim() !== text.trim()) {
+        this.sendJson(ws, { type: "translation", id: messageId, lang, source: cached.source, text: cached.text });
+      }
+      return;
+    }
+    const res = await translateText(this.env, text, lang);
+    if (!res) return;
+    this.saveCachedTranslation(messageId, lang, res.translated, res.source);
+    if (res.translated.trim() !== text.trim()) {
+      this.sendJson(ws, { type: "translation", id: messageId, lang, source: res.source, text: res.translated });
+    }
+  }
+
+  private async translateMessageForActiveLangs(messageId: number, text: string): Promise<void> {
+    const langs = new Set<string>();
+    for (const ws of this.getActiveSockets()) {
+      const att = this.getAttachment(ws);
+      if (att?.lang) langs.add(att.lang);
+    }
+    for (const lang of langs) {
+      const cached = this.getCachedTranslation(messageId, lang);
+      let translated = cached?.text;
+      let source = cached?.source ?? "auto";
+      if (!translated) {
+        const res = await translateText(this.env, text, lang);
+        if (!res) continue;
+        translated = res.translated;
+        source = res.source;
+        this.saveCachedTranslation(messageId, lang, translated, source);
+      }
+      if (translated.trim() === text.trim()) continue;
+      for (const ws of this.getActiveSockets()) {
+        const att = this.getAttachment(ws);
+        if (att?.lang === lang) {
+          this.sendJson(ws, { type: "translation", id: messageId, lang, source, text: translated });
+        }
+      }
+    }
+  }
+
+  private async translateRecentHistoryForSocket(ws: WebSocket, lang: string): Promise<void> {
+    const rows = this.fetchHistory(20).filter((r) => r.deleted === 0 && (r.kind === "message" || r.kind === "action"));
+    for (const r of rows) {
+      await this.translateAndSendForSocket(ws, r.id, r.text, lang);
+    }
+  }
+
   private rowToEvent(row: StoredMessageRow, viewerAuthorId: string, reactions?: Record<string, string[]>): ChatEvent {
     const deleted = row.deleted === 1;
     return {
@@ -175,6 +267,7 @@ export class ChatRoom extends DurableObject<Env> {
       kind: row.kind,
       nick: row.nick,
       text: deleted ? "[deleted]" : row.text,
+      imageUrl: deleted ? null : row.image_url ?? null,
       time: row.time,
       replyTo: row.reply_to,
       replyNick: row.reply_nick,
@@ -297,6 +390,7 @@ export class ChatRoom extends DurableObject<Env> {
     nick: string;
     authorId: string | null;
     text: string;
+    imageUrl?: string | null;
     replyTo?: number | null;
     replyNick?: string | null;
     replyPreview?: string | null;
@@ -305,13 +399,14 @@ export class ChatRoom extends DurableObject<Env> {
   }): ChatEvent {
     const now = Date.now();
     this.ctx.storage.sql.exec(
-      `INSERT INTO messages (room, kind, nick, author_id, text, reply_to, reply_nick, reply_preview, edited_at, deleted, time)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?)`,
+      `INSERT INTO messages (room, kind, nick, author_id, text, image_url, reply_to, reply_nick, reply_preview, edited_at, deleted, time)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?)`,
       opts.room,
       opts.kind,
       opts.nick,
       opts.authorId,
       opts.text,
+      opts.imageUrl ?? null,
       opts.replyTo ?? null,
       opts.replyNick ?? null,
       opts.replyPreview ?? null,
@@ -321,7 +416,6 @@ export class ChatRoom extends DurableObject<Env> {
       .exec<StoredMessageRow>("SELECT * FROM messages WHERE id = last_insert_rowid()")
       .toArray()[0];
 
-    // Broadcast per socket so `mine` and `clientId` stay private to the sender.
     for (const ws of this.getActiveSockets()) {
       const att = this.getAttachment(ws);
       const event = this.rowToEvent(row, att?.authorId ?? "", {});
@@ -329,6 +423,10 @@ export class ChatRoom extends DurableObject<Env> {
         event.clientId = opts.clientId;
       }
       this.sendJson(ws, event);
+    }
+
+    if (row.kind === "message" || row.kind === "action") {
+      this.ctx.waitUntil(this.translateMessageForActiveLangs(row.id, row.text));
     }
 
     return this.rowToEvent(row, opts.authorId ?? "", {});
@@ -363,6 +461,7 @@ export class ChatRoom extends DurableObject<Env> {
       room,
       authorId,
       resumeToken,
+      lang: "",
       isAdmin: false,
       joinedAt: Date.now(),
       rate: { tokens: 5, lastRefill: Date.now() },
@@ -426,6 +525,17 @@ export class ChatRoom extends DurableObject<Env> {
         return;
       }
 
+      case "set_lang": {
+        const lang = normalizeLang(packet.lang);
+        att.lang = lang;
+        this.setAttachment(ws, att);
+        this.sendJson(ws, { type: "lang_set", lang });
+        if (lang) {
+          this.ctx.waitUntil(this.translateRecentHistoryForSocket(ws, lang));
+        }
+        return;
+      }
+
       case "restore_auth": {
         if (att.restoredAuth || typeof packet.token !== "string" || packet.token.length < 16 || packet.token.length > 128) {
           return;
@@ -433,7 +543,6 @@ export class ChatRoom extends DurableObject<Env> {
         att.restoredAuth = true;
         att.authorId = await sha256Hex(packet.token);
         this.setAttachment(ws, att);
-        // Send fresh history so `mine` flags reflect the restored authorId.
         const rows = this.fetchHistory(HISTORY_DEFAULT_LIMIT);
         const reactionsMap = this.getReactionsForMessages(rows.map((r) => r.id));
         this.sendJson(ws, {
@@ -572,7 +681,9 @@ export class ChatRoom extends DurableObject<Env> {
         }
         const editedAt = Date.now();
         this.ctx.storage.sql.exec("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?", check.text, editedAt, messageId);
+        this.ctx.storage.sql.exec("DELETE FROM translations WHERE message_id = ?", messageId);
         this.broadcastJson({ type: "message_updated", id: messageId, text: check.text, editedAt });
+        this.ctx.waitUntil(this.translateMessageForActiveLangs(messageId, check.text));
         return;
       }
 
@@ -590,8 +701,9 @@ export class ChatRoom extends DurableObject<Env> {
           this.sendNotice(ws, "You can only delete your own messages.");
           return;
         }
-        this.ctx.storage.sql.exec("UPDATE messages SET deleted = 1, text = '[deleted]' WHERE id = ?", messageId);
+        this.ctx.storage.sql.exec("UPDATE messages SET deleted = 1, text = '[deleted]', image_url = NULL WHERE id = ?", messageId);
         this.ctx.storage.sql.exec("DELETE FROM reactions WHERE message_id = ?", messageId);
+        this.ctx.storage.sql.exec("DELETE FROM translations WHERE message_id = ?", messageId);
         this.broadcastJson({ type: "message_deleted", id: messageId });
         return;
       }
@@ -599,6 +711,7 @@ export class ChatRoom extends DurableObject<Env> {
       case "input": {
         if (typeof packet.text !== "string") return;
         const clientId = sanitizeClientId(packet.clientId);
+        const explicitImageUrl = sanitizeHttpsUrl(packet.imageUrl);
         const trimmed = packet.text.trim();
         const command = parseSlashCommand(trimmed);
 
@@ -610,7 +723,9 @@ export class ChatRoom extends DurableObject<Env> {
         const isAction = command?.cmd === "me";
         const bodyRaw = isAction ? command.arg : packet.text;
         const check = sanitizeText(bodyRaw, this.maxMessageLength);
-        if (!check.ok) {
+        const imageUrl = explicitImageUrl ?? (check.ok ? extractFirstImageUrl(check.text) : null);
+
+        if (!check.ok && !imageUrl) {
           if (clientId) this.sendJson(ws, { type: "ack", clientId, status: "rejected", reason: check.reason });
           else this.sendNotice(ws, isAction ? "Usage: /me <action>" : "Message cannot be empty.");
           return;
@@ -653,12 +768,14 @@ export class ChatRoom extends DurableObject<Env> {
           }
         }
 
+        const finalText = check.ok ? check.text : (imageUrl ?? "");
         const ev = this.insertEvent({
           room,
           kind: isAction ? "action" : "message",
           nick: att.nick,
           authorId: att.authorId,
-          text: check.text,
+          text: finalText,
+          imageUrl,
           replyTo,
           replyNick,
           replyPreview,
@@ -710,6 +827,27 @@ export class ChatRoom extends DurableObject<Env> {
           authorId: null,
           text: `${oldNick} is now known as ${att.nick}`,
         });
+        return;
+      }
+
+      case "lang": {
+        if (!arg || arg.toLowerCase() === "off") {
+          att.lang = "";
+          this.setAttachment(ws, att);
+          this.sendJson(ws, { type: "lang_set", lang: "" });
+          this.sendNotice(ws, "Auto-translation disabled.");
+          return;
+        }
+        const lang = normalizeLang(arg);
+        if (!lang) {
+          this.sendNotice(ws, "Unsupported language code. Example: /lang ru, /lang kk, /lang en, /lang off");
+          return;
+        }
+        att.lang = lang;
+        this.setAttachment(ws, att);
+        this.sendJson(ws, { type: "lang_set", lang });
+        this.sendNotice(ws, `Auto-translation set to: ${lang}`);
+        this.ctx.waitUntil(this.translateRecentHistoryForSocket(ws, lang));
         return;
       }
 
@@ -768,7 +906,7 @@ export class ChatRoom extends DurableObject<Env> {
       case "help": {
         this.sendNotice(
           ws,
-          "Commands: /nick <name> | /me <action> | /users | /rooms | /join <room> | /topic [text] | /ping | /clear | /help",
+          "Commands: /nick <name> | /me <action> | /lang <code> | /users | /rooms | /join <room> | /topic [text] | /ping | /clear | /help",
         );
         return;
       }

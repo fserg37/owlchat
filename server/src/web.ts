@@ -1,7 +1,7 @@
 export function renderWebHtml(defaultRooms: string[]): string {
   const roomsJson = JSON.stringify(defaultRooms);
   return `<!doctype html>
-<html lang="en">
+<html lang="en" data-theme="system">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,67 +12,122 @@ export function renderWebHtml(defaultRooms: string[]): string {
       color-scheme: dark;
       --bg: #0b0f14;
       --panel: #111821;
+      --panel-2: #0d131b;
       --border: #243242;
       --fg: #d9e2ec;
       --muted: #7b8fa3;
       --accent: #7aa2f7;
+      --accent-soft: rgba(122,162,247,.18);
       --green: #9ece6a;
       --yellow: #e0af68;
       --red: #f7768e;
+      --cyan: #7dcfff;
       --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+    html[data-theme="light"] {
+      color-scheme: light;
+      --bg: #edf1f5;
+      --panel: #ffffff;
+      --panel-2: #f4f7fa;
+      --border: #cbd5e1;
+      --fg: #1e293b;
+      --muted: #64748b;
+      --accent: #2563eb;
+      --accent-soft: rgba(37,99,235,.12);
+      --green: #16a34a;
+      --yellow: #b45309;
+      --red: #dc2626;
+      --cyan: #0284c7;
+    }
+    @media (prefers-color-scheme: light) {
+      html[data-theme="system"] {
+        color-scheme: light;
+        --bg: #edf1f5;
+        --panel: #ffffff;
+        --panel-2: #f4f7fa;
+        --border: #cbd5e1;
+        --fg: #1e293b;
+        --muted: #64748b;
+        --accent: #2563eb;
+        --accent-soft: rgba(37,99,235,.12);
+        --green: #16a34a;
+        --yellow: #b45309;
+        --red: #dc2626;
+        --cyan: #0284c7;
+      }
     }
     * { box-sizing: border-box; }
     html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 var(--mono); }
-    .app { display: grid; grid-template-rows: auto auto 1fr auto auto; height: 100%; max-width: 1120px; margin: 0 auto; border-inline: 1px solid var(--border); background: var(--panel); }
-    header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+    .app { display: grid; grid-template-rows: auto auto 1fr auto auto; height: 100%; max-width: 1180px; margin: 0 auto; border-inline: 1px solid var(--border); background: var(--panel); position: relative; }
+    header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
     header strong { color: var(--accent); letter-spacing: .04em; }
-    #topic { color: var(--muted); font-size: 12px; flex: 1; min-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #status { font-size: 12px; padding: 2px 8px; border: 1px solid var(--border); color: var(--muted); }
-    #status.ok { color: var(--green); border-color: rgba(158,206,106,.45); }
-    .rooms { display: flex; gap: 6px; padding: 6px 14px; border-bottom: 1px solid var(--border); overflow-x: auto; align-items: center; }
-    .room-btn { background: transparent; color: var(--muted); border: 1px solid var(--border); padding: 3px 9px; font: inherit; font-size: 12px; cursor: pointer; }
-    .room-btn.active { color: var(--bg); background: var(--accent); border-color: var(--accent); font-weight: 700; }
-    .main { display: grid; grid-template-columns: 1fr 220px; min-height: 0; }
-    #transcript { overflow-y: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
-    .load-more { align-self: center; background: transparent; color: var(--accent); border: 1px solid var(--border); padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; margin-bottom: 6px; }
-    .msg { display: flex; flex-direction: column; gap: 2px; padding: 4px 6px; border-radius: 3px; }
-    .msg:hover { background: rgba(255,255,255,.03); }
+    #topic { color: var(--muted); font-size: 12px; flex: 1; min-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hdr-btn, .hdr-select { background: var(--panel-2); color: var(--fg); border: 1px solid var(--border); padding: 3px 7px; font: inherit; font-size: 11.5px; cursor: pointer; border-radius: 3px; }
+    .hdr-btn:hover, .hdr-select:hover { border-color: var(--accent); }
+    .hdr-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    #status { font-size: 11px; padding: 2px 7px; border: 1px solid var(--border); color: var(--muted); border-radius: 3px; }
+    #status.ok { color: var(--green); border-color: var(--green); }
+    #nick-editor { display: none; gap: 6px; padding: 6px 12px; background: var(--panel-2); border-bottom: 1px solid var(--border); align-items: center; }
+    #nick-editor input { background: var(--panel); color: var(--fg); border: 1px solid var(--border); padding: 4px 8px; font: inherit; font-size: 12px; width: 200px; max-width: 55vw; }
+    .rooms-bar { display: flex; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--border); align-items: center; flex-wrap: wrap; background: var(--panel-2); }
+    .rooms-list { display: flex; gap: 5px; overflow-x: auto; flex: 1; min-width: 140px; align-items: center; }
+    .room-btn { background: var(--panel); color: var(--muted); border: 1px solid var(--border); padding: 3px 8px; font: inherit; font-size: 12px; cursor: pointer; border-radius: 3px; white-space: nowrap; }
+    .room-btn.active { color: #fff; background: var(--accent); border-color: var(--accent); font-weight: 700; }
+    .room-create { display: flex; gap: 4px; align-items: center; }
+    #room-input { background: var(--panel); color: var(--fg); border: 1px solid var(--border); padding: 3px 7px; font: inherit; font-size: 12px; width: 135px; border-radius: 3px; }
+    .main { display: grid; grid-template-columns: 1fr 220px; min-height: 0; position: relative; }
+    #transcript-wrap { position: relative; min-height: 0; display: flex; flex-direction: column; }
+    #transcript { overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0; }
+    #scroll-down { display: none; position: absolute; right: 16px; bottom: 12px; background: var(--accent); color: #fff; border: none; border-radius: 16px; padding: 6px 12px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.35); }
+    .load-more { align-self: center; background: var(--panel-2); color: var(--accent); border: 1px solid var(--border); padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; margin-bottom: 6px; border-radius: 3px; }
+    .msg { display: flex; flex-direction: column; gap: 3px; padding: 4px 6px; border-radius: 4px; border-left: 2px solid transparent; }
+    .msg:hover { background: var(--accent-soft); }
+    .msg.mention { background: var(--accent-soft); border-left-color: var(--accent); }
     .msg.pending { opacity: .6; }
     .msg.system { color: var(--yellow); font-size: 12px; }
-    .msg.notice { color: var(--accent); font-size: 12px; }
+    .msg.notice { color: var(--cyan); font-size: 12px; }
     .msg-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
     .time { color: var(--muted); font-size: 11px; flex: 0 0 auto; }
     .nick { font-weight: 700; cursor: pointer; }
     .body { white-space: pre-wrap; word-break: break-word; flex: 1; min-width: 120px; }
+    .body a { color: var(--cyan); text-decoration: underline; }
+    .mention-tag { background: var(--accent-soft); color: var(--accent); padding: 0 3px; border-radius: 3px; font-weight: 700; }
     .msg.deleted .body { color: var(--muted); font-style: italic; }
     .edited { color: var(--muted); font-size: 11px; }
+    .tr-line { margin-left: 44px; font-size: 12px; color: var(--muted); border-left: 2px solid var(--cyan); padding-left: 6px; white-space: pre-wrap; word-break: break-word; }
+    .img-preview { margin-left: 44px; max-width: min(360px, 80vw); max-height: 260px; border-radius: 4px; border: 1px solid var(--border); cursor: pointer; display: block; object-fit: contain; background: var(--panel-2); }
     .reply-ref { font-size: 11px; color: var(--muted); border-left: 2px solid var(--accent); padding-left: 6px; margin-left: 44px; }
     .actions { display: none; gap: 4px; margin-left: auto; }
     .msg:hover .actions { display: flex; }
-    .act { background: var(--bg); color: var(--muted); border: 1px solid var(--border); padding: 0 5px; font: inherit; font-size: 11px; cursor: pointer; }
+    .act { background: var(--panel-2); color: var(--muted); border: 1px solid var(--border); padding: 0 5px; font: inherit; font-size: 11px; cursor: pointer; border-radius: 3px; }
     .act:hover { color: var(--fg); border-color: var(--accent); }
     .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-left: 44px; }
-    .rx { background: rgba(122,162,247,.1); color: var(--fg); border: 1px solid var(--border); padding: 1px 6px; font: inherit; font-size: 11px; cursor: pointer; }
+    .rx { background: var(--accent-soft); color: var(--fg); border: 1px solid var(--border); padding: 1px 6px; font: inherit; font-size: 11px; cursor: pointer; border-radius: 3px; }
     .rx.mine { border-color: var(--accent); }
-    aside { border-left: 1px solid var(--border); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; }
-    aside h3 { margin: 0; font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+    aside { border-left: 1px solid var(--border); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; background: var(--panel-2); }
+    aside h3 { margin: 0; font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
     #users { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
     #users li { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .side-btn { margin-top: auto; background: transparent; color: var(--muted); border: 1px solid var(--border); padding: 5px; font: inherit; font-size: 12px; cursor: pointer; }
+    .side-btn { margin-top: auto; background: var(--panel); color: var(--muted); border: 1px solid var(--border); padding: 5px; font: inherit; font-size: 12px; cursor: pointer; border-radius: 3px; }
     .side-btn:hover { color: var(--fg); border-color: var(--accent); }
-    #typing { min-height: 18px; padding: 2px 14px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--border); }
-    .composer-wrap { border-top: 1px solid var(--border); padding: 8px 14px; display: flex; flex-direction: column; gap: 6px; }
-    #reply-bar { display: none; align-items: center; gap: 8px; font-size: 12px; color: var(--accent); background: rgba(122,162,247,.08); padding: 4px 8px; }
-    #reply-bar button { background: none; border: none; color: var(--red); cursor: pointer; font: inherit; margin-left: auto; }
-    form { display: flex; gap: 8px; align-items: center; }
-    #input { flex: 1; background: var(--bg); color: var(--fg); border: 1px solid var(--border); padding: 8px 10px; font: inherit; }
-    #input:focus { outline: none; border-color: var(--accent); }
-    #send { background: var(--accent); color: var(--bg); border: none; padding: 8px 14px; font: inherit; font-weight: 700; cursor: pointer; }
-    .meta-bar { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
-    @media (max-width: 720px) {
+    #users-toggle { display: none; }
+    #typing { min-height: 18px; padding: 2px 12px; font-size: 11px; color: var(--accent); border-top: 1px solid var(--border); }
+    .composer-wrap { border-top: 1px solid var(--border); padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; background: var(--panel-2); }
+    .sub-bar { display: none; align-items: center; gap: 8px; font-size: 12px; color: var(--accent); background: var(--accent-soft); padding: 4px 8px; border-radius: 3px; }
+    .sub-bar input { flex: 1; background: var(--panel); color: var(--fg); border: 1px solid var(--border); padding: 4px 7px; font: inherit; font-size: 12px; }
+    .sub-bar button { background: none; border: none; color: var(--red); cursor: pointer; font: inherit; margin-left: auto; }
+    form { display: flex; gap: 6px; align-items: center; }
+    #input { flex: 1; background: var(--panel); color: var(--fg); border: 1px solid var(--border); padding: 8px 10px; font: inherit; border-radius: 3px; }
+    #input:focus, #room-input:focus { outline: none; border-color: var(--accent); }
+    #send { background: var(--accent); color: #fff; border: none; padding: 8px 13px; font: inherit; font-weight: 700; cursor: pointer; border-radius: 3px; }
+    .meta-bar { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); gap: 8px; }
+    @media (max-width: 760px) {
       .main { grid-template-columns: 1fr; }
-      aside { display: none; }
-      .msg .actions { display: flex; opacity: .75; }
+      aside { display: none; position: absolute; inset: 0 0 0 auto; width: 220px; z-index: 10; box-shadow: -4px 0 18px rgba(0,0,0,.35); }
+      aside.open { display: flex; }
+      #users-toggle { display: inline-block; }
+      .msg .actions { display: flex; opacity: .8; }
+      .tr-line, .reply-ref, .reactions, .img-preview { margin-left: 10px; }
     }
   </style>
 </head>
@@ -82,27 +137,48 @@ export function renderWebHtml(defaultRooms: string[]): string {
       <strong>OWLCHAT</strong>
       <span id="room-label">#general</span>
       <span id="topic"></span>
-      <span id="nick-label"></span>
+      <button class="hdr-btn" id="nick-btn" type="button" title="Change nickname">@guest</button>
+      <select class="hdr-select" id="lang-select" title="Auto-translate language"></select>
+      <button class="hdr-btn" id="tr-toggle" type="button" title="Toggle auto-translation">🌐 OFF</button>
+      <button class="hdr-btn" id="sound-btn" type="button" title="Mention sound">🔕</button>
+      <button class="hdr-btn" id="theme-btn" type="button" title="Theme">◐ system</button>
+      <button class="hdr-btn" id="users-toggle" type="button">👥 0</button>
       <span id="status">CONNECTING</span>
     </header>
-    <nav class="rooms" id="rooms"></nav>
+    <div id="nick-editor">
+      <input id="nick-input" maxlength="24" placeholder="New nickname">
+      <button class="hdr-btn active" id="nick-save" type="button">SAVE</button>
+      <button class="hdr-btn" id="nick-cancel" type="button">CANCEL</button>
+    </div>
+    <nav class="rooms-bar">
+      <div class="rooms-list" id="rooms"></div>
+      <div class="room-create">
+        <input id="room-input" maxlength="24" placeholder="filter / +room">
+        <button class="hdr-btn" id="room-go" type="button">+</button>
+      </div>
+    </nav>
     <div class="main">
-      <div id="transcript" role="log" aria-live="polite"></div>
-      <aside>
-        <h3>ONLINE <span id="user-count">0</span></h3>
+      <div id="transcript-wrap">
+        <div id="transcript" role="log" aria-live="polite"></div>
+        <button id="scroll-down" type="button">↓ New</button>
+      </div>
+      <aside id="sidebar">
+        <h3><span>ONLINE <span id="user-count">0</span></span><button class="hdr-btn" id="sidebar-close" type="button" style="display:none">✕</button></h3>
         <ul id="users"></ul>
         <button class="side-btn" id="clear-btn" type="button">CLEAR LOCAL</button>
       </aside>
     </div>
     <div id="typing"></div>
     <div class="composer-wrap">
-      <div id="reply-bar"><span id="reply-text"></span><button type="button" id="reply-cancel">✕</button></div>
+      <div class="sub-bar" id="reply-bar"><span id="reply-text"></span><button type="button" id="reply-cancel">✕</button></div>
+      <div class="sub-bar" id="img-bar"><span>🖼 HTTPS image:</span><input id="img-input" maxlength="512" placeholder="https://example.com/pic.png"><button type="button" id="img-cancel">✕</button></div>
       <form id="composer" autocomplete="off">
+        <button class="hdr-btn" id="img-btn" type="button" title="Attach image URL">🖼</button>
         <input id="input" maxlength="1000" placeholder="Message #general or /help">
         <button id="send" type="submit">SEND</button>
       </form>
       <div class="meta-bar">
-        <span>/nick /me /join /rooms /users /ping /clear /help</span>
+        <span>/nick /me /lang /join /rooms /users /ping /clear /help</span>
         <span id="counter">0/1000</span>
       </div>
     </div>
@@ -111,6 +187,19 @@ export function renderWebHtml(defaultRooms: string[]): string {
     (() => {
       "use strict";
       const DEFAULT_ROOMS = ${roomsJson};
+      const LANGS = [
+        ["en","English"],["ru","Русский"],["kk","Қазақша"],["uk","Українська"],["be","Беларуская"],
+        ["uz","Oʻzbek"],["ky","Кыргызча"],["az","Azərbaycan"],["hy","Հայերեն"],["ka","ქართული"],
+        ["tr","Türkçe"],["de","Deutsch"],["fr","Français"],["es","Español"],["pt","Português"],
+        ["it","Italiano"],["nl","Nederlands"],["pl","Polski"],["cs","Čeština"],["sk","Slovenčina"],
+        ["ro","Română"],["bg","Български"],["sr","Српски"],["hr","Hrvatski"],["sl","Slovenščina"],
+        ["hu","Magyar"],["el","Ελληνικά"],["sv","Svenska"],["no","Norsk"],["da","Dansk"],
+        ["fi","Suomi"],["et","Eesti"],["lv","Latviešu"],["lt","Lietuvių"],["zh","中文"],
+        ["ja","日本語"],["ko","한국어"],["vi","Tiếng Việt"],["th","ไทย"],["id","Bahasa Indonesia"],
+        ["ms","Bahasa Melayu"],["tl","Filipino"],["hi","हिन्दी"],["bn","বাংলা"],["ur","اردو"],
+        ["ar","العربية"],["fa","فارسی"],["he","עברית"],["sw","Kiswahili"],["ca","Català"]
+      ];
+      const THEMES = ["system", "dark", "light"];
       const $ = id => document.getElementById(id);
       const transcript = $("transcript");
       const input = $("input");
@@ -118,34 +207,99 @@ export function renderWebHtml(defaultRooms: string[]): string {
       const roomsEl = $("rooms");
 
       let room = new URLSearchParams(location.search).get("room") || DEFAULT_ROOMS[0] || "general";
+      let savedRooms = [];
+      try { savedRooms = JSON.parse(localStorage.getItem("owlchat-rooms") || "[]"); } catch {}
+      let roomFilter = "";
+      let themeMode = localStorage.getItem("owlchat-theme") || "system";
+      let targetLang = localStorage.getItem("owlchat-lang") || (navigator.language || "en").slice(0, 2);
+      if (!LANGS.some(([c]) => c === targetLang)) targetLang = "en";
+      let autoTranslate = localStorage.getItem("owlchat-autotr") === "1";
+      let soundOn = localStorage.getItem("owlchat-sound") === "1";
+
       let socket = null;
       let reconnectTimer = null;
       let retryDelay = 500;
       let session = "";
       let latestId = 0;
       let cutoff = 0;
+      let unreadCount = 0;
       let myNick = "";
       let events = [];
+      let translations = {};
       let hasMore = false;
       let replyTarget = null;
       let editTarget = null;
+      let attachedImg = "";
       let seq = 0;
       let typingStopTimer = null;
       let pingStart = 0;
       const pending = new Map();
 
+      function applyTheme() {
+        document.documentElement.setAttribute("data-theme", themeMode);
+        $("theme-btn").textContent = (themeMode === "light" ? "☀ " : themeMode === "dark" ? "🌙 " : "◐ ") + themeMode;
+      }
+
+      function playPing() {
+        if (!soundOn) return;
+        try {
+          const ctx = new (window.AudioContext || window.webkitAudioContext)();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.frequency.value = 880;
+          gain.gain.value = 0.06;
+          osc.connect(gain); gain.connect(ctx.destination);
+          osc.start(); osc.stop(ctx.currentTime + 0.12);
+        } catch {}
+      }
+
+      function updateTitle() {
+        document.title = (unreadCount > 0 ? \`(\${unreadCount}) \` : "") + \`OwlChat — #\${room}\`;
+      }
+
       const nickColor = n => {
         let h = 0;
         for (const c of (n || "").toLowerCase()) h = ((h * 31) + c.charCodeAt(0)) | 0;
-        return \`hsl(\${Math.abs(h) % 360} 78% 72%)\`;
+        return \`hsl(\${Math.abs(h) % 360} 72% \${themeMode === "light" ? "38%" : "72%"})\`;
       };
       const fmtTime = ms => new Date(ms).toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit" });
       const clearKey = () => \`owlchat-clear-\${room}\`;
+      const isHttpsUrl = u => { try { return new URL(u).protocol === "https:"; } catch { return false; } };
+
+      function appendRichText(container, text) {
+        const tokenRe = /(https:\\/\\/[^\\s<>"]+|@[A-Za-z0-9_\\u0400-\\u04FF.-]+)/g;
+        let last = 0;
+        let m;
+        while ((m = tokenRe.exec(text)) !== null) {
+          if (m.index > last) container.append(text.slice(last, m.index));
+          const tok = m[0];
+          if (tok.startsWith("https://") && isHttpsUrl(tok)) {
+            const a = document.createElement("a");
+            a.href = tok; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = tok;
+            container.append(a);
+          } else if (tok.startsWith("@")) {
+            const span = document.createElement("span");
+            span.className = "mention-tag";
+            span.textContent = tok;
+            container.append(span);
+          } else {
+            container.append(tok);
+          }
+          last = m.index + tok.length;
+        }
+        if (last < text.length) container.append(text.slice(last));
+      }
+
+      function allRooms() {
+        const set = new Set([...DEFAULT_ROOMS, ...savedRooms, room]);
+        return [...set];
+      }
 
       function renderRooms() {
         roomsEl.replaceChildren();
-        const all = DEFAULT_ROOMS.includes(room) ? DEFAULT_ROOMS : [...DEFAULT_ROOMS, room];
-        for (const r of all) {
+        const q = roomFilter.trim().toLowerCase().replace(/^#+/, "");
+        const list = allRooms().filter(r => !q || r.includes(q));
+        for (const r of list) {
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "room-btn" + (r === room ? " active" : "");
@@ -156,17 +310,23 @@ export function renderWebHtml(defaultRooms: string[]): string {
       }
 
       function switchRoom(next) {
-        if (!next || next === room) return;
-        room = next.toLowerCase().replace(/^#+/, "");
+        const slug = (next || "").trim().toLowerCase().replace(/^#+/, "");
+        if (!/^[a-z0-9][a-z0-9_-]{0,23}$/.test(slug)) return;
+        if (!DEFAULT_ROOMS.includes(slug) && !savedRooms.includes(slug)) {
+          savedRooms.push(slug);
+          localStorage.setItem("owlchat-rooms", JSON.stringify(savedRooms.slice(-20)));
+        }
+        if (slug === room) return;
+        room = slug;
+        roomFilter = "";
+        $("room-input").value = "";
         history.replaceState(null, "", "?room=" + encodeURIComponent(room));
-        replyTarget = null;
-        editTarget = null;
+        replyTarget = null; editTarget = null; unreadCount = 0;
         updateReplyBar();
-        events = [];
-        hasMore = false;
-        latestId = 0;
+        events = []; translations = {}; hasMore = false; latestId = 0;
         $("room-label").textContent = "#" + room;
         input.placeholder = \`Message #\${room} or /help\`;
+        updateTitle();
         renderRooms();
         renderMessages();
         connect();
@@ -185,9 +345,13 @@ export function renderWebHtml(defaultRooms: string[]): string {
         }
       }
 
+      function isNearBottom() {
+        return transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 100;
+      }
+
       function renderMessages(keepScroll = false) {
         const prevHeight = transcript.scrollHeight;
-        const nearBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 90;
+        const nearBottom = isNearBottom();
         transcript.replaceChildren();
         if (hasMore && events.length > 0) {
           const btn = document.createElement("button");
@@ -204,8 +368,9 @@ export function renderWebHtml(defaultRooms: string[]): string {
         }
         for (const ev of events) {
           if (ev.id && ev.id <= cutoff) continue;
+          const isMention = myNick && ev.kind === "message" && ev.nick !== myNick && (ev.text || "").toLowerCase().includes("@" + myNick.toLowerCase());
           const row = document.createElement("div");
-          row.className = "msg " + ev.kind + (ev.deleted ? " deleted" : "") + (ev.pending ? " pending" : "");
+          row.className = "msg " + ev.kind + (ev.deleted ? " deleted" : "") + (ev.pending ? " pending" : "") + (isMention ? " mention" : "");
 
           if (ev.replyTo && ev.replyNick) {
             const ref = document.createElement("div");
@@ -226,10 +391,7 @@ export function renderWebHtml(defaultRooms: string[]): string {
             n.className = "nick";
             n.textContent = ev.kind === "action" ? \`* \${ev.nick}\` : \`\${ev.nick}:\`;
             n.style.color = nickColor(ev.nick);
-            n.onclick = () => {
-              input.value = (input.value ? input.value + " " : "") + \`@\${ev.nick} \`;
-              input.focus();
-            };
+            n.onclick = () => { input.value = (input.value ? input.value + " " : "") + \`@\${ev.nick} \`; input.focus(); };
             line.append(n);
           } else {
             const mark = document.createElement("span");
@@ -239,7 +401,8 @@ export function renderWebHtml(defaultRooms: string[]): string {
 
           const body = document.createElement("span");
           body.className = "body";
-          body.textContent = ev.text;
+          if (ev.deleted) body.textContent = ev.text;
+          else appendRichText(body, ev.text || "");
           line.append(body);
 
           if (ev.editedAt && !ev.deleted) {
@@ -254,15 +417,13 @@ export function renderWebHtml(defaultRooms: string[]): string {
             actions.className = "actions";
             const mk = (label, fn) => {
               const b = document.createElement("button");
-              b.type = "button";
-              b.className = "act";
-              b.textContent = label;
-              b.onclick = fn;
+              b.type = "button"; b.className = "act"; b.textContent = label; b.onclick = fn;
               return b;
             };
             actions.append(mk("↩", () => { editTarget = null; replyTarget = ev; updateReplyBar(); input.focus(); }));
             actions.append(mk("👍", () => socket?.send(JSON.stringify({ type: "react", messageId: ev.id, emoji: "👍" }))));
             actions.append(mk("❤️", () => socket?.send(JSON.stringify({ type: "react", messageId: ev.id, emoji: "❤️" }))));
+            actions.append(mk("copy", () => navigator.clipboard?.writeText(ev.text || "")));
             if (ev.mine) {
               actions.append(mk("edit", () => { replyTarget = null; editTarget = ev; input.value = ev.text; updateReplyBar(); input.focus(); }));
               actions.append(mk("del", () => socket?.send(JSON.stringify({ type: "delete", messageId: ev.id }))));
@@ -270,6 +431,24 @@ export function renderWebHtml(defaultRooms: string[]): string {
             line.append(actions);
           }
           row.append(line);
+
+          const trText = translations[ev.id];
+          if (autoTranslate && trText && !ev.deleted) {
+            const tr = document.createElement("div");
+            tr.className = "tr-line";
+            tr.textContent = \`🌐 [\${targetLang}] \${trText}\`;
+            row.append(tr);
+          }
+
+          if (ev.imageUrl && !ev.deleted && isHttpsUrl(ev.imageUrl)) {
+            const img = document.createElement("img");
+            img.className = "img-preview";
+            img.src = ev.imageUrl;
+            img.alt = "attachment";
+            img.loading = "lazy";
+            img.onclick = () => window.open(ev.imageUrl, "_blank", "noopener,noreferrer");
+            row.append(img);
+          }
 
           const rxEntries = Object.entries(ev.reactions || {});
           if (rxEntries.length > 0 && !ev.deleted) {
@@ -290,6 +469,7 @@ export function renderWebHtml(defaultRooms: string[]): string {
         }
         if (keepScroll) transcript.scrollTop = transcript.scrollHeight - prevHeight;
         else if (nearBottom) transcript.scrollTop = transcript.scrollHeight;
+        $("scroll-down").style.display = isNearBottom() ? "none" : "block";
       }
 
       function addNotice(text, time = Date.now()) {
@@ -302,6 +482,14 @@ export function renderWebHtml(defaultRooms: string[]): string {
         localStorage.setItem(clearKey(), JSON.stringify({ session, cutoff }));
         events = [];
         renderMessages();
+      }
+
+      function syncLangToServer() {
+        $("tr-toggle").textContent = autoTranslate ? \`🌐 \${targetLang.toUpperCase()}\` : "🌐 OFF";
+        $("tr-toggle").classList.toggle("active", autoTranslate);
+        if (socket && socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ type: "set_lang", lang: autoTranslate ? targetLang : "" }));
+        }
       }
 
       function connect() {
@@ -324,7 +512,7 @@ export function renderWebHtml(defaultRooms: string[]): string {
             myNick = pkt.nick;
             $("room-label").textContent = "#" + pkt.room;
             $("topic").textContent = pkt.topic || "";
-            $("nick-label").textContent = myNick;
+            $("nick-btn").textContent = "@" + myNick;
             statusEl.textContent = "CONNECTED";
             statusEl.className = "ok";
             retryDelay = 500;
@@ -347,6 +535,7 @@ export function renderWebHtml(defaultRooms: string[]): string {
               ws.send(JSON.stringify({ type: "resume_moderation", token: savedResume }));
             }
             if (pkt.resumeToken) localStorage.setItem("owlchat-resume", pkt.resumeToken);
+            if (autoTranslate) syncLangToServer();
           } else if (pkt.type === "history_page") {
             if (pkt.replace) {
               events = pkt.items || [];
@@ -368,7 +557,19 @@ export function renderWebHtml(defaultRooms: string[]): string {
             }
             events.push(pkt);
             if (events.length > 300) events = events.slice(-300);
+            if (document.hidden && pkt.kind === "message" && pkt.nick !== myNick) {
+              unreadCount++;
+              updateTitle();
+            }
+            if (myNick && pkt.kind === "message" && pkt.nick !== myNick && (pkt.text || "").toLowerCase().includes("@" + myNick.toLowerCase())) {
+              playPing();
+            }
             renderMessages();
+          } else if (pkt.type === "translation") {
+            if (pkt.lang === targetLang && pkt.id) {
+              translations[pkt.id] = pkt.text;
+              renderMessages();
+            }
           } else if (pkt.type === "ack") {
             if (pkt.status === "rejected" && pkt.clientId) {
               const idx = events.findIndex(m => m.clientId === pkt.clientId && m.pending);
@@ -381,13 +582,13 @@ export function renderWebHtml(defaultRooms: string[]): string {
             if (m) { m.reactions = pkt.reactions || {}; renderMessages(); }
           } else if (pkt.type === "message_updated") {
             const m = events.find(x => x.id === pkt.id);
-            if (m) { m.text = pkt.text; m.editedAt = pkt.editedAt; renderMessages(); }
+            if (m) { m.text = pkt.text; m.editedAt = pkt.editedAt; delete translations[pkt.id]; renderMessages(); }
           } else if (pkt.type === "message_deleted") {
             const m = events.find(x => x.id === pkt.id);
-            if (m) { m.deleted = true; m.text = "[deleted]"; m.reactions = {}; renderMessages(); }
+            if (m) { m.deleted = true; m.text = "[deleted]"; m.imageUrl = null; m.reactions = {}; delete translations[pkt.id]; renderMessages(); }
           } else if (pkt.type === "nick") {
             myNick = pkt.nick;
-            $("nick-label").textContent = myNick;
+            $("nick-btn").textContent = "@" + myNick;
             localStorage.setItem("owlchat-nick", myNick);
           } else if (pkt.type === "presence") {
             renderUsers(pkt.users || []);
@@ -401,10 +602,7 @@ export function renderWebHtml(defaultRooms: string[]): string {
           } else if (pkt.type === "notice") {
             addNotice(pkt.text, pkt.time);
           } else if (pkt.type === "pong") {
-            if (pingStart > 0) {
-              addNotice(\`pong: \${Date.now() - pingStart} ms\`);
-              pingStart = 0;
-            }
+            if (pingStart > 0) { addNotice(\`pong: \${Date.now() - pingStart} ms\`); pingStart = 0; }
           } else if (pkt.type === "clear") {
             clearLocal();
           }
@@ -414,24 +612,94 @@ export function renderWebHtml(defaultRooms: string[]): string {
           if (socket !== ws) return;
           statusEl.textContent = "RECONNECTING";
           statusEl.className = "";
-          reconnectTimer = setTimeout(() => { connect(); }, retryDelay);
+          reconnectTimer = setTimeout(() => connect(), retryDelay);
           retryDelay = Math.min(retryDelay * 2, 10000);
         };
       }
 
       function renderUsers(users) {
         $("user-count").textContent = users.length;
+        $("users-toggle").textContent = \`👥 \${users.length}\`;
         const ul = $("users");
         ul.replaceChildren();
         for (const u of users) {
           const li = document.createElement("li");
           li.textContent = u === myNick ? \`● \${u} (you)\` : \`● \${u}\`;
           li.style.color = nickColor(u);
-          li.onclick = () => { input.value = (input.value ? input.value + " " : "") + \`@\${u} \`; input.focus(); };
+          li.onclick = () => { input.value = (input.value ? input.value + " " : "") + \`@\${u} \`; $("sidebar").classList.remove("open"); input.focus(); };
           ul.append(li);
         }
       }
 
+      // Populate language selector
+      for (const [code, label] of LANGS) {
+        const opt = document.createElement("option");
+        opt.value = code; opt.textContent = \`\${code} · \${label}\`;
+        if (code === targetLang) opt.selected = true;
+        $("lang-select").append(opt);
+      }
+
+      $("lang-select").onchange = e => {
+        targetLang = e.target.value;
+        localStorage.setItem("owlchat-lang", targetLang);
+        translations = {};
+        if (autoTranslate) syncLangToServer();
+        renderMessages();
+      };
+      $("tr-toggle").onclick = () => {
+        autoTranslate = !autoTranslate;
+        localStorage.setItem("owlchat-autotr", autoTranslate ? "1" : "0");
+        translations = {};
+        syncLangToServer();
+        renderMessages();
+      };
+      $("theme-btn").onclick = () => {
+        themeMode = THEMES[(THEMES.indexOf(themeMode) + 1) % THEMES.length];
+        localStorage.setItem("owlchat-theme", themeMode);
+        applyTheme();
+        renderMessages();
+      };
+      $("sound-btn").textContent = soundOn ? "🔔" : "🔕";
+      $("sound-btn").onclick = () => {
+        soundOn = !soundOn;
+        localStorage.setItem("owlchat-sound", soundOn ? "1" : "0");
+        $("sound-btn").textContent = soundOn ? "🔔" : "🔕";
+      };
+
+      $("nick-btn").onclick = () => {
+        const open = $("nick-editor").style.display === "flex";
+        $("nick-editor").style.display = open ? "none" : "flex";
+        if (!open) { $("nick-input").value = myNick; $("nick-input").focus(); }
+      };
+      $("nick-cancel").onclick = () => { $("nick-editor").style.display = "none"; };
+      const submitNick = () => {
+        const next = $("nick-input").value.trim();
+        if (!next) return;
+        localStorage.setItem("owlchat-nick", next);
+        if (socket && socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ type: "input", text: "/nick " + next }));
+        }
+        $("nick-editor").style.display = "none";
+      };
+      $("nick-save").onclick = submitNick;
+      $("nick-input").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); submitNick(); } });
+
+      $("room-input").addEventListener("input", e => { roomFilter = e.target.value; renderRooms(); });
+      $("room-input").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); switchRoom(e.target.value); } });
+      $("room-go").onclick = () => switchRoom($("room-input").value);
+
+      $("users-toggle").onclick = () => { $("sidebar").classList.toggle("open"); $("sidebar-close").style.display = "inline-block"; };
+      $("sidebar-close").onclick = () => { $("sidebar").classList.remove("open"); };
+      $("scroll-down").onclick = () => { transcript.scrollTop = transcript.scrollHeight; $("scroll-down").style.display = "none"; };
+      transcript.addEventListener("scroll", () => { $("scroll-down").style.display = isNearBottom() ? "none" : "block"; });
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) { unreadCount = 0; updateTitle(); } });
+
+      $("img-btn").onclick = () => {
+        const open = $("img-bar").style.display === "flex";
+        $("img-bar").style.display = open ? "none" : "flex";
+        if (!open) $("img-input").focus();
+      };
+      $("img-cancel").onclick = () => { attachedImg = ""; $("img-input").value = ""; $("img-bar").style.display = "none"; };
       $("reply-cancel").onclick = () => { replyTarget = null; editTarget = null; updateReplyBar(); };
       $("clear-btn").onclick = clearLocal;
 
@@ -447,53 +715,50 @@ export function renderWebHtml(defaultRooms: string[]): string {
       $("composer").addEventListener("submit", e => {
         e.preventDefault();
         const text = input.value.trim();
-        if (!text || !socket || socket.readyState !== WebSocket.OPEN) return;
+        attachedImg = $("img-input").value.trim();
+        if ((!text && !attachedImg) || !socket || socket.readyState !== WebSocket.OPEN) return;
 
         if (editTarget) {
           socket.send(JSON.stringify({ type: "edit", messageId: editTarget.id, text }));
-          editTarget = null;
-          updateReplyBar();
-          input.value = "";
-          $("counter").textContent = "0/1000";
+          editTarget = null; updateReplyBar();
+          input.value = ""; $("counter").textContent = "0/1000";
           return;
         }
         if (text.toLowerCase() === "/clear") {
-          clearLocal();
-          input.value = "";
-          $("counter").textContent = "0/1000";
-          return;
+          clearLocal(); input.value = ""; $("counter").textContent = "0/1000"; return;
         }
         if (text.toLowerCase() === "/ping") {
           pingStart = Date.now();
           socket.send(JSON.stringify({ type: "ping", ts: pingStart }));
-          input.value = "";
-          $("counter").textContent = "0/1000";
-          return;
+          input.value = ""; $("counter").textContent = "0/1000"; return;
         }
 
         const isCmd = text.startsWith("/") && !text.toLowerCase().startsWith("/me ");
         if (!isCmd) {
           const clientId = \`web_\${++seq}_\${Date.now()}\`;
+          const img = attachedImg && isHttpsUrl(attachedImg) ? attachedImg : null;
           pending.set(clientId, true);
           events.push({
             id: 0, clientId, pending: true, kind: text.startsWith("/me ") ? "action" : "message",
-            nick: myNick, text: text.startsWith("/me ") ? text.slice(4) : text, time: Date.now(),
+            nick: myNick, text: text.startsWith("/me ") ? text.slice(4) : (text || img || ""), imageUrl: img, time: Date.now(),
             replyTo: replyTarget?.id, replyNick: replyTarget?.nick, replyPreview: replyTarget?.text?.slice(0, 70),
           });
           renderMessages();
-          socket.send(JSON.stringify({ type: "input", text, clientId, replyTo: replyTarget?.id }));
-          replyTarget = null;
+          socket.send(JSON.stringify({ type: "input", text: text || img || "", imageUrl: img || undefined, clientId, replyTo: replyTarget?.id }));
+          replyTarget = null; attachedImg = ""; $("img-input").value = ""; $("img-bar").style.display = "none";
           updateReplyBar();
         } else {
           socket.send(JSON.stringify({ type: "input", text }));
         }
-        input.value = "";
-        $("counter").textContent = "0/1000";
+        input.value = ""; $("counter").textContent = "0/1000";
         socket.send(JSON.stringify({ type: "typing", active: false }));
       });
 
+      applyTheme();
+      syncLangToServer();
       $("room-label").textContent = "#" + room;
       input.placeholder = \`Message #\${room} or /help\`;
+      updateTitle();
       renderRooms();
       connect();
     })();
