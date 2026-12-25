@@ -1,5 +1,5 @@
 // OwlChat v1.0 — upgraded terminal chat widget for omalauncher + Cloudflare Workers DO.
-// Replace "owlchat.example.com" below with your deployed Cloudflare Worker domain.
+// Connected to Cloudflare Workers Durable Object backend: owlchat.omch.workers.dev
 widget "OwlChat" {
   meta { owl: 29; description: "OwlChat multi-room real-time chat (Cloudflare DO + SQLite)"; version: "1.0.0"; license: "MIT" }
   size: 4x3
@@ -111,10 +111,10 @@ widget "OwlChat" {
   state latestId = 0
   state hasMore = false
 
-  // Native WebSocket — replace domain with your deployed Cloudflare Worker host.
-  // Literal host is required so `secret` tokens can safely be sent via `send()`.
+  // Native WebSocket — literal host allows encrypted `secret` tokens via `send()`.
   source chat = ws(
-    connectionRequested ? "wss://owlchat.example.com/ws?room=${enc(room)}" : null
+    connectionRequested ? "wss://owlchat.omch.workers.dev/ws?room=${enc(room)}" : null,
+    {Origin: "https://owlchat.omch.workers.dev"}
   ) json status
 
   // Identity & encrypted tokens
