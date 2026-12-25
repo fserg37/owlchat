@@ -1,0 +1,934 @@
+// OwlChat v1.0 — upgraded terminal chat widget for omalauncher + Cloudflare Workers DO.
+// Replace "owlchat.example.com" below with your deployed Cloudflare Worker domain.
+widget "OwlChat" {
+  meta { owl: 29; description: "OwlChat multi-room real-time chat (Cloudflare DO + SQLite)"; version: "1.0.0"; license: "MIT" }
+  size: 4x3
+  minSize: 3x2
+  padding: 6
+  background: background
+  onTap: screen()
+
+  strings {
+    en {
+      online: n => "${n} online"
+      offline: "offline"
+      connecting: "connecting…"
+      connected: "live"
+      connect: "CONNECT"
+      disconnect: "DISCONNECT"
+      openChat: "open chat"
+      users: "USERS"
+      back: "BACK"
+      send: "SEND"
+      save: "SAVE"
+      cancel: "CANCEL"
+      paste: "PASTE"
+      change: "nick"
+      reply: "REPLY"
+      edit: "EDIT"
+      del: "DEL"
+      copy: "COPY"
+      older: "Load older"
+      empty: "No messages yet."
+      placeholder: r => "Message #${r}…"
+      nickPlaceholder: "Nickname"
+      replyingTo: n => "Replying to ${n}"
+      editing: id => "Editing #${id}"
+      typing: u => "${u} typing…"
+      edited: "(edited)"
+      deleted: "[deleted]"
+      offlineNotice: "Offline. Tap CONNECT to join."
+      timeoutNotice: "Connection timed out. Tap CONNECT to retry."
+      sentNotice: "Sent."
+      sendingNotice: "Sending…"
+      clearedNotice: "Chat cleared on this device."
+      nickSaved: "Nickname saved."
+      nickRequested: "Nickname requested…"
+      nickConfirmed: "Nickname updated."
+      offlineKeep: "Offline — draft kept."
+      noUsers: "Connect to see users."
+      mentionTitle: (r, n) => "OwlChat #${r} • ${n}"
+      rejected: reason => "Not sent: ${reason}"
+      hints: "/nick /me /join /rooms /users /ping /clear /help"
+    }
+    ru {
+      online: n => "${n} в сети"
+      offline: "офлайн"
+      connecting: "подключение…"
+      connected: "в сети"
+      connect: "ПОДКЛ."
+      disconnect: "ОТКЛ."
+      openChat: "открыть"
+      users: "ЛЮДИ"
+      back: "НАЗАД"
+      send: "ОТПР."
+      save: "СОХР."
+      cancel: "ОТМЕНА"
+      paste: "ВСТАВ."
+      change: "ник"
+      reply: "ОТВЕТ"
+      edit: "ИЗМ."
+      del: "УДАЛ."
+      copy: "КОПИЯ"
+      older: "Загрузить ещё"
+      empty: "Сообщений пока нет."
+      placeholder: r => "Сообщение в #${r}…"
+      nickPlaceholder: "Никнейм"
+      replyingTo: n => "Ответ для ${n}"
+      editing: id => "Правка #${id}"
+      typing: u => "${u} печатает…"
+      edited: "(изм.)"
+      deleted: "[удалено]"
+      offlineNotice: "Офлайн. Нажми ПОДКЛ."
+      timeoutNotice: "Таймаут соединения. Попробуй снова."
+      sentNotice: "Отправлено."
+      sendingNotice: "Отправка…"
+      clearedNotice: "Чат очищен на этом устройстве."
+      nickSaved: "Ник сохранён."
+      nickRequested: "Запрос смены ника…"
+      nickConfirmed: "Ник обновлён."
+      offlineKeep: "Офлайн — черновик сохранён."
+      noUsers: "Подключись, чтобы видеть людей."
+      mentionTitle: (r, n) => "OwlChat #${r} • ${n}"
+      rejected: reason => "Не отправлено: ${reason}"
+      hints: "/nick /me /join /rooms /users /ping /clear /help"
+    }
+  }
+
+  source now = clock every 1s
+
+  // Connection & room state (autoConnect persists if user enables it)
+  state autoConnect = false persist
+  state connectionRequested = false
+  state room = "general" persist
+  state rooms = ["general", "dev", "random", "ru"]
+  state topic = ""
+  state initialJoinDeadline = 0
+  state initialJoinTimedOut = false
+  state ready = false
+  state restoreDone = false
+  state serverSession = ""
+  state latestId = 0
+  state hasMore = false
+
+  // Native WebSocket — replace domain with your deployed Cloudflare Worker host.
+  // Literal host is required so `secret` tokens can safely be sent via `send()`.
+  source chat = ws(
+    connectionRequested ? "wss://owlchat.example.com/ws?room=${enc(room)}" : null
+  ) json status
+
+  // Identity & encrypted tokens
+  state nick = ""
+  state preferredNick = "" persist
+  state nickDraft = ""
+  state editingNick = false
+  state nickSubmitCount = 0
+  state authorToken = null secret
+  state resumeToken = null secret
+  state clearMarks = {} persist
+
+  // Composer & actions
+  state draft = ""
+  state clip = ""
+  state submitCount = 0
+  state replyToId = null
+  state replyToNick = ""
+  state replyToPreview = ""
+  state editMessageId = null
+  state selectedId = null
+  state showUsers = false
+  state notice = ""
+
+  // Delivery tracking & room data
+  state clientPrefix = "owl_${random(100000000)}_${random(100000000)}"
+  state clientSeq = 0
+  state pending = {}
+  state deliveryText = ""
+  state events = []
+  state serverNotices = []
+  state users = []
+  state typingUsers = []
+
+  let connected = connectionRequested && chat.open && ready
+  let roomCutoff = get(clearMarks, "${serverSession}:${room}", 0)
+  let othersTyping = typingUsers.filter(u => u != nick)
+
+  // Combined transcript sorted newest-first for `reverse: true` lazy list.
+  let messages = (events + serverNotices)
+    .filter(e => e.id == 0 || e.id > roomCutoff)
+    .sortBy(e => e.id == 0 ? -(e.time + 1) : -e.time)
+    .map(e => {
+      id: e.id ?? 0,
+      time: fmtTime((e.time ?? now * 1000) / 1000, "HH:mm"),
+      nick: e.nick ?? "",
+      text: e.deleted ? str.deleted : (e.text ?? ""),
+      kind: e.kind ?? "message",
+      replyTo: e.replyTo,
+      replyNick: e.replyNick ?? "",
+      replyPreview: e.replyPreview ?? "",
+      edited: e.editedAt != null && !e.deleted,
+      deleted: e.deleted == true,
+      mine: e.mine == true,
+      pending: e.pending == true,
+      clientId: e.clientId ?? "",
+      reactions: e.reactions ?? {}
+    })
+
+  let statusLine = len(keys(pending)) > 0 ? str.sendingNotice : deliveryText != "" ? deliveryText : notice != "" ? notice : (connected ? topic : str.offlineNotice)
+
+  // Optional auto-connect on startup
+  when autoConnect && !connectionRequested && !initialJoinTimedOut {
+    connectionRequested = true
+  }
+
+  at initialJoinDeadline {
+    if initialJoinDeadline > 0 && connectionRequested && !connected {
+      initialJoinTimedOut = true
+      initialJoinDeadline = 0
+      connectionRequested = false
+      notice = str.timeoutNotice
+    }
+  }
+
+  on connectionRequested {
+    if value {
+      initialJoinTimedOut = false
+      initialJoinDeadline = connected ? 0 : now + 15
+      notice = str.connecting
+    } else {
+      initialJoinDeadline = 0
+      ready = false
+      restoreDone = false
+      users = []
+      typingUsers = []
+      pending = {}
+      if !initialJoinTimedOut {
+        notice = str.offlineNotice
+      }
+    }
+  }
+
+  on chat.open first {
+    if !value {
+      ready = false
+      restoreDone = false
+      users = []
+      typingUsers = []
+      if len(keys(pending)) > 0 {
+        pending = {}
+        deliveryText = str.rejected("connection_lost")
+      }
+      if connectionRequested {
+        notice = chat.err != "" ? chat.err : str.connecting
+      }
+    }
+  }
+
+  on room {
+    events = []
+    serverNotices = []
+    users = []
+    typingUsers = []
+    pending = {}
+    replyToId = null
+    editMessageId = null
+    selectedId = null
+    hasMore = false
+    ready = false
+    restoreDone = false
+    deliveryText = ""
+    if connectionRequested {
+      initialJoinDeadline = now + 15
+      notice = str.connecting
+    }
+  }
+
+  on chat each {
+    if connectionRequested {
+      if value.type == "hello" {
+        ready = false
+        serverSession = value.session ?? ""
+        topic = value.topic ?? ""
+        latestId = value.latestId ?? 0
+        rooms = value.rooms ?? rooms
+        users = value.users ?? []
+        nick = value.nick ?? ""
+        nickDraft = preferredNick != "" ? preferredNick : nick
+        let cutoffNow = get(clearMarks, "${serverSession}:${room}", 0)
+        let dedup = reduce(value.history ?? [], (acc, it) => set(acc, str(it.id), it), {})
+        events = values(dedup).filter(e => e.id > cutoffNow).sortBy(e => -e.id).take(150)
+        hasMore = len(value.history ?? []) >= 50
+        serverNotices = []
+        pending = {}
+        deliveryText = ""
+        notice = ""
+        if !restoreDone {
+          restoreDone = true
+          if preferredNick != "" {
+            send(chat, {type: "restore_nick", nick: preferredNick})
+          }
+          if authorToken != null {
+            send(chat, {type: "restore_auth", token: authorToken})
+          } else if value.authorToken != null {
+            authorToken = value.authorToken
+          }
+          if value.resumeToken != null {
+            if resumeToken != null {
+              send(chat, {type: "resume_moderation", token: resumeToken})
+            }
+            resumeToken = value.resumeToken
+          }
+        }
+        ready = true
+        initialJoinDeadline = 0
+      } else if value.type == "history_page" && ready {
+        if value.replace == true {
+          events = (value.items ?? []).sortBy(e => -e.id).take(150)
+        } else {
+          let existing = reduce(events, (acc, it) => set(acc, str(it.id), it), {})
+          let merged = reduce(value.items ?? [], (acc, it) => get(acc, str(it.id)) == null ? set(acc, str(it.id), it) : acc, existing)
+          events = values(merged).sortBy(e => -e.id).take(250)
+        }
+        hasMore = value.hasMore == true
+      } else if value.type == "event" && ready {
+        if (value.id ?? 0) > latestId { latestId = value.id }
+        let cleaned = value.clientId != null ? events.filter(e => e.clientId != value.clientId) : events
+        if value.clientId != null {
+          pending = remove(pending, value.clientId)
+        }
+        let cutoffNow = get(clearMarks, "${serverSession}:${room}", 0)
+        if (value.id ?? 0) > cutoffNow {
+          events = ([value] + cleaned.filter(e => e.id != value.id)).take(250)
+        } else {
+          events = cleaned
+        }
+        if value.kind == "message" && value.mine != true && nick != "" && value.nick != nick && contains(lower(value.text ?? ""), "@${lower(nick)}") {
+          notify(str.mentionTitle(room, value.nick), value.text)
+        }
+      } else if value.type == "ack" && ready {
+        if value.clientId != null && get(pending, value.clientId) != null {
+          pending = remove(pending, value.clientId)
+          if value.status == "accepted" {
+            deliveryText = str.sentNotice
+          } else {
+            events = events.filter(e => e.clientId != value.clientId)
+            deliveryText = str.rejected(value.reason ?? "error")
+          }
+        }
+      } else if value.type == "reaction" && ready {
+        events = events.map(e => e.id == value.messageId ? merge(e, {reactions: value.reactions ?? {}}) : e)
+      } else if value.type == "message_updated" && ready {
+        events = events.map(e => e.id == value.id ? merge(e, {text: value.text, editedAt: value.editedAt}) : e)
+      } else if value.type == "message_deleted" && ready {
+        events = events.map(e => e.id == value.id ? merge(e, {deleted: true, text: "[deleted]", reactions: {}}) : e)
+      } else if value.type == "nick" && ready {
+        nick = value.nick
+        nickDraft = value.nick
+        preferredNick = value.nick
+        editingNick = false
+        notice = str.nickConfirmed
+      } else if value.type == "presence" && ready {
+        users = value.users ?? []
+      } else if value.type == "typing" && ready {
+        typingUsers = value.users ?? []
+      } else if value.type == "topic" && ready {
+        topic = value.topic ?? ""
+      } else if value.type == "switch_room" && ready {
+        room = value.room
+      } else if value.type == "notice" && ready {
+        serverNotices = ([{id: 0, kind: "notice", nick: "", text: value.text, time: value.time ?? now * 1000}] + serverNotices).take(10)
+        notice = value.text
+      } else if value.type == "clear" && ready {
+        clearMarks = set(clearMarks, "${serverSession}:${room}", latestId)
+        events = []
+        serverNotices = []
+        notice = str.clearedNotice
+      }
+    }
+  }
+
+  on nickSubmitCount {
+    let wanted = trim(nickDraft)
+    if wanted == "" || len(match(wanted, "^([^\\s\\p{Cc}]+)$")) == 0 {
+      notice = str.nickPlaceholder
+    } else if !connected {
+      preferredNick = wanted
+      editingNick = false
+      notice = str.nickSaved
+    } else if wanted == nick {
+      editingNick = false
+    } else {
+      send(chat, {type: "input", text: "/nick ${wanted}"})
+      notice = str.nickRequested
+    }
+  }
+
+  on submitCount {
+    let line = trim(draft)
+    deliveryText = ""
+    if line == "" {
+      notice = str.placeholder(room)
+    } else if editMessageId != null && connected {
+      send(chat, {type: "edit", messageId: editMessageId, text: line})
+      editMessageId = null
+      draft = ""
+      haptic("light")
+    } else if lower(line) == "/clear" {
+      clearMarks = set(clearMarks, "${serverSession}:${room}", latestId)
+      events = []
+      serverNotices = []
+      draft = ""
+      notice = str.clearedNotice
+    } else if !connected {
+      notice = str.offlineKeep
+    } else {
+      let isAction = startsWith(lower(line), "/me ") && len(line) > 4
+      let isCmd = startsWith(line, "/") && !isAction
+      if isCmd {
+        send(chat, {type: "input", text: line})
+      } else {
+        clientSeq = clientSeq + 1
+        let cid = "${clientPrefix}_${clientSeq}"
+        let opt = {
+          id: -(clientSeq),
+          clientId: cid,
+          pending: true,
+          kind: isAction ? "action" : "message",
+          nick: nick,
+          text: isAction ? sub(line, 4) : line,
+          time: now * 1000,
+          mine: true,
+          replyTo: replyToId,
+          replyNick: replyToNick,
+          replyPreview: replyToPreview,
+          reactions: {}
+        }
+        pending = set(pending, cid, true)
+        events = ([opt] + events).take(250)
+        if replyToId != null {
+          send(chat, {type: "input", text: line, clientId: cid, replyTo: replyToId})
+        } else {
+          send(chat, {type: "input", text: line, clientId: cid})
+        }
+        replyToId = null
+        replyToNick = ""
+        replyToPreview = ""
+        haptic("light")
+      }
+      draft = ""
+    }
+  }
+
+  // Home screen tile
+  Column {
+    fill: true
+    gap: 4
+    padding: 4
+    Row {
+      fill: width
+      align: center
+      gap: 6
+      Text { text: "OWLCHAT // #${room}"; font: mono; fontSize: 11.5; bold: true; color: accent; maxLines: 1; weight: 1 }
+      Text {
+        text: connected ? "● ${len(users)}" : "○"
+        font: mono
+        fontSize: 10.5
+        color: connected ? green : muted
+      }
+    }
+    Box { fill: width; height: 1; background: border }
+    Column {
+      gap: 3
+      weight: 1
+      if len(messages.filter(m => m.kind != "system" && m.kind != "notice")) == 0 {
+        Text { text: connected ? str.empty : str.offlineNotice; font: mono; fontSize: 10.5; color: muted; maxLines: 2 }
+      }
+      for m in messages.filter(m => m.kind != "system" && m.kind != "notice").take(4).reverse() {
+        Text {
+          font: mono
+          fontSize: 11
+          maxLines: 1
+          spans: [
+            {text: "${m.time} ", color: muted},
+            {text: m.kind == "action" ? "* ${m.nick} " : "${m.nick}: ", color: hsl(floor(hash(lower(m.nick)) * 360), 0.72, 0.72), bold: true},
+            {text: m.text, color: m.pending ? muted : foreground}
+          ]
+        }
+      }
+    }
+    Row {
+      fill: width
+      align: center
+      Text { text: "> █"; font: mono; fontSize: 11; color: accent; weight: 1 }
+      Text { text: "[ ${str.openChat} ]"; font: mono; fontSize: 10; color: accent }
+    }
+  }
+
+  // Full-screen chat view
+  screen {
+    title: "OWLCHAT // #${room}"
+    Column {
+      fill: true
+      background: background
+      padding: 8
+      gap: 6
+
+      // Connection & nick bar
+      Flow {
+        gap: 6
+        align: center
+        Text {
+          text: connected ? "● ${str.connected}" : connectionRequested ? "◌ ${str.connecting}" : "○ ${str.offline}"
+          font: mono
+          fontSize: 11
+          color: connected ? green : connectionRequested ? yellow : muted
+        }
+        Text {
+          text: connectionRequested ? str.disconnect : str.connect
+          font: mono
+          fontSize: 10.5
+          bold: true
+          color: background
+          background: connectionRequested ? red : green
+          radius: 4 * corners
+          padding: [7, 3]
+          onTap: {
+            haptic("light")
+            if connectionRequested {
+              connectionRequested = false
+            } else {
+              initialJoinTimedOut = false
+              connectionRequested = true
+            }
+          }
+        }
+        if connected {
+          Text { text: str.online(len(users)); font: mono; fontSize: 10.5; color: cyan }
+        }
+        Text {
+          text: connected ? "@${nick}" : (preferredNick != "" ? "@${preferredNick}" : "@guest")
+          font: mono
+          fontSize: 11
+          color: hsl(floor(hash(lower(connected ? nick : (preferredNick != "" ? preferredNick : "guest"))) * 360), 0.72, 0.72)
+          onTap: { nickDraft = preferredNick != "" ? preferredNick : nick; editingNick = !editingNick }
+        }
+        Text {
+          text: "[${str.change}]"
+          font: mono
+          fontSize: 10
+          color: muted
+          padding: [2, 3]
+          onTap: { nickDraft = preferredNick != "" ? preferredNick : nick; editingNick = !editingNick }
+        }
+      }
+
+      // Room pills
+      Row {
+        fill: width
+        scroll: true
+        gap: 5
+        for r in rooms {
+          Text {
+            text: "#${r}"
+            font: mono
+            fontSize: 11
+            bold: r == room
+            color: r == room ? background : foreground
+            background: r == room ? accent : surface
+            border: 1
+            borderColor: r == room ? accent : border
+            radius: 4 * corners
+            padding: [7, 3]
+            onTap: {
+              if r != room {
+                haptic("light")
+                room = r
+              }
+            }
+          }
+        }
+      }
+
+      if editingNick {
+        Row {
+          fill: width
+          gap: 6
+          align: center
+          Input {
+            text: nickDraft
+            placeholder: str.nickPlaceholder
+            color: foreground
+            font: mono
+            fontSize: 13
+            weight: 1
+            focus: editingNick
+            onChange: nickDraft = value
+            onSubmit: { nickDraft = value; nickSubmitCount = nickSubmitCount + 1 }
+          }
+          Text { text: str.save; font: mono; fontSize: 11; color: background; background: accent; radius: 4 * corners; padding: [7, 5]; onTap: nickSubmitCount = nickSubmitCount + 1 }
+          Text { text: str.cancel; font: mono; fontSize: 11; color: muted; padding: [5, 5]; onTap: editingNick = false }
+        }
+      }
+
+      // Transcript + Users overlay inside Box so scroll stays mounted
+      Box {
+        fill: width
+        weight: 1
+        Column {
+          fill: true
+          lazy: true
+          reverse: true
+          justify: start
+          gap: 5
+          padding: 6
+          border: 1
+          borderColor: border
+          radius: 4 * corners
+          background: dark_background
+
+          if len(messages) == 0 {
+            Text { text: connected ? str.empty : str.offlineNotice; font: mono; fontSize: 12; color: muted }
+          }
+
+          for msg in messages key (msg.id != 0 ? str(msg.id) : "${msg.clientId}_${msg.time}_${msg.text}") {
+            Column {
+              fill: width
+              gap: 2
+              padding: [4, 3]
+              background: selectedId == msg.id && msg.id > 0 ? alpha(accent, 0.14) : transparent
+              radius: 3 * corners
+              onTap: {
+                if msg.id > 0 && !msg.deleted && (msg.kind == "message" || msg.kind == "action") {
+                  selectedId = selectedId == msg.id ? null : msg.id
+                  haptic("light")
+                }
+              }
+              onLongPress: {
+                if msg.text != "" {
+                  copy(msg.text)
+                  haptic("medium")
+                }
+              }
+
+              if msg.replyTo != null && msg.replyNick != "" {
+                Text {
+                  text: "↪ ${msg.replyNick}: ${msg.replyPreview}"
+                  font: mono
+                  fontSize: 10
+                  color: muted
+                  maxLines: 1
+                }
+              }
+
+              Text {
+                font: mono
+                fontSize: 12.5
+                opacity: msg.pending ? 0.6 : 1
+                spans: [
+                  {text: "[${msg.time}] ", color: muted, fontSize: 10},
+                  {
+                    text: msg.kind == "system" ? "*** " : msg.kind == "notice" ? "! " : msg.kind == "action" ? "* ${msg.nick} " : "${msg.nick}: ",
+                    color: msg.kind == "system" ? yellow : msg.kind == "notice" ? cyan : hsl(floor(hash(lower(msg.nick)) * 360), 0.72, 0.72),
+                    bold: msg.kind == "message" || msg.kind == "action"
+                  },
+                  {
+                    text: msg.text,
+                    color: msg.deleted ? muted : msg.kind == "system" ? yellow : msg.kind == "notice" ? cyan : foreground,
+                    italic: msg.deleted || msg.kind == "action"
+                  },
+                  {text: msg.edited ? " ${str.edited}" : "", color: muted, fontSize: 10}
+                ]
+              }
+
+              if len(keys(msg.reactions)) > 0 && !msg.deleted {
+                Flow {
+                  gap: 4
+                  for entry in entries(msg.reactions) {
+                    Text {
+                      text: "${entry[0]} ${len(entry[1])}"
+                      font: mono
+                      fontSize: 10.5
+                      color: contains(entry[1], nick) ? accent : foreground
+                      background: contains(entry[1], nick) ? alpha(accent, 0.22) : background
+                      border: 1
+                      borderColor: contains(entry[1], nick) ? accent : border
+                      radius: 4 * corners
+                      padding: [5, 2]
+                      onTap: {
+                        if connected && msg.id > 0 {
+                          send(chat, {type: "react", messageId: msg.id, emoji: entry[0]})
+                          haptic("light")
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+
+              if selectedId == msg.id && msg.id > 0 && !msg.deleted {
+                Flow {
+                  gap: 5
+                  padding: [0, 2]
+                  Text {
+                    text: str.reply
+                    font: mono
+                    fontSize: 10
+                    color: accent
+                    border: 1
+                    borderColor: accent
+                    radius: 3 * corners
+                    padding: [5, 2]
+                    onTap: {
+                      editMessageId = null
+                      replyToId = msg.id
+                      replyToNick = msg.nick
+                      replyToPreview = take(msg.text, 55)
+                      selectedId = null
+                    }
+                  }
+                  for emoji in ["👍", "❤️", "😂", "🔥", "👀"] {
+                    Text {
+                      text: emoji
+                      fontSize: 12
+                      background: background
+                      border: 1
+                      borderColor: border
+                      radius: 3 * corners
+                      padding: [5, 1]
+                      onTap: {
+                        if connected {
+                          send(chat, {type: "react", messageId: msg.id, emoji: emoji})
+                          selectedId = null
+                          haptic("light")
+                        }
+                      }
+                    }
+                  }
+                  Text {
+                    text: str.copy
+                    font: mono
+                    fontSize: 10
+                    color: muted
+                    border: 1
+                    borderColor: border
+                    radius: 3 * corners
+                    padding: [5, 2]
+                    onTap: { copy(msg.text); selectedId = null; haptic("light") }
+                  }
+                  if msg.mine && connected {
+                    Text {
+                      text: str.edit
+                      font: mono
+                      fontSize: 10
+                      color: yellow
+                      border: 1
+                      borderColor: yellow
+                      radius: 3 * corners
+                      padding: [5, 2]
+                      onTap: {
+                        replyToId = null
+                        editMessageId = msg.id
+                        draft = msg.text
+                        selectedId = null
+                      }
+                    }
+                    Text {
+                      text: str.del
+                      font: mono
+                      fontSize: 10
+                      color: red
+                      border: 1
+                      borderColor: red
+                      radius: 3 * corners
+                      padding: [5, 2]
+                      onTap: {
+                        send(chat, {type: "delete", messageId: msg.id})
+                        selectedId = null
+                        haptic("medium")
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          if hasMore && connected && len(events) > 0 {
+            Text {
+              text: "[ ${str.older} ]"
+              font: mono
+              fontSize: 11
+              color: accent
+              align: center
+              fill: width
+              padding: [4, 6]
+              onTap: {
+                let oldest = first(events.filter(e => (e.id ?? 0) > 0).sortBy(e => e.id))
+                if oldest != null {
+                  send(chat, {type: "history_before", beforeId: oldest.id, limit: 50})
+                }
+              }
+            }
+          }
+        }
+
+        if showUsers {
+          Column {
+            fill: true
+            background: background
+            border: 1
+            borderColor: accent
+            radius: 4 * corners
+            padding: 8
+            gap: 6
+            Row {
+              fill: width
+              align: center
+              Text { text: str.online(len(users)); font: mono; fontSize: 12; bold: true; color: accent; weight: 1 }
+              Text { text: "[ ${str.back} ]"; font: mono; fontSize: 11; color: muted; onTap: showUsers = false }
+            }
+            Box { fill: width; height: 1; background: border }
+            Column {
+              fill: width
+              weight: 1
+              lazy: true
+              gap: 5
+              if !connected {
+                Text { text: str.noUsers; font: mono; fontSize: 12; color: muted }
+              }
+              for u in (connected ? users : []) key u {
+                Text {
+                  text: "● ${u}${u == nick ? " (you)" : ""}"
+                  font: mono
+                  fontSize: 12.5
+                  color: hsl(floor(hash(lower(u)) * 360), 0.72, 0.72)
+                  onTap: {
+                    draft = draft == "" ? "@${u} " : "${draft} @${u} "
+                    showUsers = false
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Status & typing row
+      Row {
+        fill: width
+        align: center
+        gap: 6
+        Text {
+          text: len(othersTyping) > 0 ? str.typing(join(othersTyping, ", ")) : statusLine
+          font: mono
+          fontSize: 10
+          color: len(othersTyping) > 0 ? accent : muted
+          maxLines: 1
+          weight: 1
+        }
+        Text {
+          text: "[ ${str.users} ]"
+          font: mono
+          fontSize: 10.5
+          color: accent
+          onTap: showUsers = !showUsers
+        }
+      }
+
+      // Reply / Edit banner
+      if editMessageId != null || replyToId != null {
+        Row {
+          fill: width
+          align: center
+          gap: 6
+          padding: [6, 3]
+          background: alpha(accent, 0.14)
+          radius: 4 * corners
+          Text {
+            text: editMessageId != null ? str.editing(editMessageId) : str.replyingTo(replyToNick)
+            font: mono
+            fontSize: 10.5
+            color: accent
+            weight: 1
+            maxLines: 1
+          }
+          Text {
+            text: "✕"
+            font: mono
+            fontSize: 11
+            color: red
+            padding: [4, 2]
+            onTap: { editMessageId = null; replyToId = null; replyToNick = ""; replyToPreview = "" }
+          }
+        }
+      }
+
+      // Composer
+      Row {
+        fill: width
+        gap: 6
+        align: center
+        Input {
+          text: draft
+          placeholder: str.placeholder(room)
+          color: foreground
+          font: mono
+          fontSize: 13.5
+          lines: 4
+          underline: false
+          weight: 1
+          background: dark_background
+          border: 1
+          borderColor: border
+          radius: 4 * corners
+          padding: [8, 6]
+          onChange: draft = value
+          onSubmit: { draft = value; submitCount = submitCount + 1 }
+        }
+        Column {
+          gap: 4
+          align: center
+          Text {
+            text: str.send
+            font: mono
+            fontSize: 11
+            bold: true
+            color: background
+            background: connected ? accent : muted
+            radius: 4 * corners
+            padding: [8, 5]
+            onTap: submitCount = submitCount + 1
+          }
+          Text {
+            text: str.paste
+            font: mono
+            fontSize: 9.5
+            color: muted
+            padding: [4, 2]
+            onTap: {
+              clip = paste()
+              let pasted = clip
+              clip = ""
+              if pasted != "" {
+                draft = draft == "" ? pasted : "${draft} ${pasted}"
+                haptic("light")
+              }
+            }
+          }
+        }
+      }
+
+      Row {
+        fill: width
+        align: center
+        Text { text: str.hints; font: mono; fontSize: 9.5; color: muted; weight: 1; maxLines: 1 }
+        Text {
+          text: "${len(draft)}/1000"
+          font: mono
+          fontSize: 9.5
+          color: len(draft) > 1000 ? red : muted
+        }
+      }
+    }
+  }
+}
