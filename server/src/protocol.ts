@@ -30,7 +30,7 @@ export interface ChatEvent {
   clientId?: string;
 }
 
-export interface StoredMessageRow {
+export type StoredMessageRow = {
   id: number;
   room: string;
   kind: EventKind;
@@ -43,7 +43,7 @@ export interface StoredMessageRow {
   edited_at: number | null;
   deleted: number;
   time: number;
-}
+};
 
 export type ClientPacket =
   | { type: "input"; text: string; clientId?: string; replyTo?: number }
