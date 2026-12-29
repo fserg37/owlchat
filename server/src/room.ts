@@ -110,6 +110,7 @@ async function getVersionedBranches(env: Env, refresh = false): Promise<Versione
     headers: {
       Accept: "application/vnd.github+json",
       "User-Agent": "OwlChat-branch-catalog",
+      ...(env.GITHUB_API_TOKEN ? { Authorization: `Bearer ${env.GITHUB_API_TOKEN}` } : {}),
     },
     signal: AbortSignal.timeout(8000),
   });

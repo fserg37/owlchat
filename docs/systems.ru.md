@@ -33,12 +33,15 @@ Durable Object комнаты `general` хранит голоса за UTC-не�
 - `CLOUDFLARE_ACCOUNT_ID` — ID аккаунта, который использует Wrangler.
 - `SYSTEMS_DEPLOY_TOKEN` — длинное случайное значение, которое нужно также добавить как Worker secret.
 
-Один раз задайте тот же Worker secret:
+Один раз задайте Worker secrets:
 
 ```sh
 cd server
 npx wrangler secret put SYSTEMS_DEPLOY_TOKEN
+npx wrangler secret put GITHUB_API_TOKEN
 ```
+
+`GITHUB_API_TOKEN` — fine-grained GitHub token только с правом чтения содержимого этого репозитория. Он нужен, чтобы публичный каталог веток не зависел от общего анонимного лимита GitHub API. Храните его только как Worker secret; workflow deploy его не использует.
 
 Создайте GitHub Actions environment `preview-deploy`, добавьте туда два Cloudflare secret и настройте обязательное подтверждение сопровождающим. Сборка кода PR выполняется без секретов; отдельная задача публикует уже собранный изолированный preview после метки и подтверждения.
 
@@ -48,4 +51,4 @@ Workflow-файлы:
 - `weekly-promotion.yml` — итоги прошлой UTC-недели и promotion победителя.
 - `pr-preview.yml` — сборка PR без credentials, preview после разрешения и очистка после закрытия PR.
 
-Пока секреты GitHub и Worker не настроены, Actions намеренно пропускает deploy и сообщает, чего не хватает. Локальный Wrangler по-прежнему может использовать текущую авторизацию разработчика.
+Пока секреты Cloudflare и promotion не настроены, Actions намеренно пропускает deploy и сообщает, чего не хватает. Пока `GITHUB_API_TOKEN` не добавлен в production Worker, GitHub может ограничивать поиск веток, и API систем вернёт ошибку каталога. Локальный Wrangler по-прежнему может использовать текущую авторизацию разработчика.
