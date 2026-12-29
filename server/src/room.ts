@@ -696,11 +696,11 @@ export class ChatRoom extends DurableObject<Env> {
     const completedWeek = currentWeek - 7 * 24 * 60 * 60 * 1000;
     const sql = this.ctx.storage.sql;
     const currentCounts = sql.exec<SqlVoteCount>(
-      "SELECT branch, commit_sha AS commit, COUNT(*) AS votes FROM system_votes WHERE week_start = ? GROUP BY branch, commit_sha",
+      'SELECT branch, commit_sha AS "commit", COUNT(*) AS votes FROM system_votes WHERE week_start = ? GROUP BY branch, commit_sha',
       currentWeek,
     ).toArray();
     const completedCounts = sql.exec<SqlVoteCount>(
-      "SELECT branch, commit_sha AS commit, COUNT(*) AS votes FROM system_votes WHERE week_start = ? GROUP BY branch, commit_sha",
+      'SELECT branch, commit_sha AS "commit", COUNT(*) AS votes FROM system_votes WHERE week_start = ? GROUP BY branch, commit_sha',
       completedWeek,
     ).toArray();
     const currentTotal = sql.exec<{ total: number }>(
