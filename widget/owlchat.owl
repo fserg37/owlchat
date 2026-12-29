@@ -5,7 +5,7 @@ widget "OwlChat" {
     owl: 29
     category: "fun"
     description: "OwlChat: multi-room public chat via your OwlChat server. Auto-translate, themes, images by tap. Messages stored on server until removed."
-    version: "1.2.1"
+    version: "1.2.2"
     license: "MIT"
   }
   size: 4x3
@@ -573,7 +573,7 @@ widget "OwlChat" {
           onTap: { nickDraft = preferredNick != "" ? preferredNick : nick; editingNick = !editingNick; haptic("light") }
         }
         Text {
-          text: "🌐 ${upper(targetLang)}${autoTranslate ? " ✓" : ""}"
+          text: "TR ${upper(targetLang)}${autoTranslate ? " ON" : ""}"
           font: mono
           fontSize: 10
           color: autoTranslate ? btnFg : pal.fg
@@ -777,7 +777,7 @@ widget "OwlChat" {
 
               if msg.replyTo != null && msg.replyNick != "" {
                 Text {
-                  text: "↪ ${msg.replyNick}: ${msg.replyPreview}"
+                  text: "> ${msg.replyNick}: ${msg.replyPreview}"
                   font: mono
                   fontSize: 10
                   color: pal.muted
@@ -808,7 +808,7 @@ widget "OwlChat" {
 
               if msg.trText != "" && !msg.deleted {
                 Text {
-                  text: "🌐 [${targetLang}] ${msg.trText}"
+                  text: "[${upper(targetLang)}] ${msg.trText}"
                   font: mono
                   fontSize: 11.5
                   color: pal.info
@@ -841,7 +841,7 @@ widget "OwlChat" {
                   }
                 } else {
                   Text {
-                    text: "🖼 ${str.showImage}"
+                    text: "[IMG] ${str.showImage}"
                     font: mono
                     fontSize: 10.5
                     color: pal.info
@@ -857,7 +857,7 @@ widget "OwlChat" {
 
               if msg.linkUrl != "" && !msg.deleted && msg.linkUrl != msg.imageUrl {
                 Text {
-                  text: "↗ ${str.link}: ${take(msg.linkUrl, 42)}"
+                  text: "${str.link}: ${take(msg.linkUrl, 42)}"
                   font: mono
                   fontSize: 10
                   color: pal.info
@@ -912,15 +912,17 @@ widget "OwlChat" {
                       selectedId = null
                     }
                   }
-                  for emoji in ["👍", "❤️", "😂", "🔥", "👀"] {
+                  for emoji in ["+1", "<3", ":)", "!!", ".."] {
                     Text {
                       text: emoji
-                      fontSize: 12
+                      font: mono
+                      fontSize: 10
+                      color: pal.fg
                       background: pal.bg
                       border: 1
                       borderColor: pal.border
                       radius: 3 * corners
-                      padding: [5, 1]
+                      padding: [5, 2]
                       onTap: {
                         if connected {
                           send(chat, {type: "react", messageId: msg.id, emoji: emoji})
@@ -1093,7 +1095,7 @@ widget "OwlChat" {
               fill: width
               align: center
               gap: 6
-              Text { text: "🌐 ${str.langTitle}"; font: mono; fontSize: 12; bold: true; color: pal.accent; weight: 1 }
+              Text { text: str.langTitle; font: mono; fontSize: 12; bold: true; color: pal.accent; weight: 1 }
               Text {
                 text: autoTranslate ? "${str.autoTr}: ON" : "${str.autoTr}: OFF"
                 font: mono
@@ -1178,37 +1180,7 @@ widget "OwlChat" {
           maxLines: 1
           weight: 1
         }
-        Text {
-          text: "↑"
-          font: mono
-          fontSize: 11
-          color: pal.fg
-          background: pal.chipBg
-          border: 1
-          borderColor: pal.border
-          radius: 3 * corners
-          padding: [6, 2]
-          onTap: {
-            scrollTarget = scrollTarget == 0 ? 1 : 0
-            haptic("light")
-          }
-        }
-        Text {
-          text: "↓"
-          font: mono
-          fontSize: 11
-          color: pal.fg
-          background: pal.chipBg
-          border: 1
-          borderColor: pal.border
-          radius: 3 * corners
-          padding: [6, 2]
-          onTap: {
-            let bottom = max(0, len(messages) - 1)
-            scrollTarget = scrollTarget == bottom ? max(0, bottom - 1) : bottom
-            haptic("light")
-          }
-        }
+
         Text {
           text: "[ ${str.users} ]"
           font: mono
@@ -1228,7 +1200,7 @@ widget "OwlChat" {
           background: pal.mentionBg
           radius: 4 * corners
           Text {
-            text: editMessageId != null ? "#${editMessageId}" : "↪ ${replyToNick}"
+            text: editMessageId != null ? "EDIT #${editMessageId}" : "RE: ${replyToNick}"
             font: mono
             fontSize: 10.5
             color: pal.accent
@@ -1323,7 +1295,7 @@ widget "OwlChat" {
           Row {
             gap: 4
             Text {
-              text: "🖼"
+              text: "[IMG]"
               fontSize: 11
               padding: [3, 2]
               onTap: imgBarOpen = !imgBarOpen
