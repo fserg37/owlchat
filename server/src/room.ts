@@ -103,6 +103,18 @@ export class ChatRoom extends DurableObject<Env> {
         until INTEGER NOT NULL,
         reason TEXT NOT NULL DEFAULT ''
       );
+      CREATE TABLE IF NOT EXISTS reports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        message_id INTEGER NOT NULL,
+        room TEXT NOT NULL,
+        reporter_hash TEXT NOT NULL,
+        author_hash TEXT,
+        nick TEXT NOT NULL,
+        text TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        time INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_reports_msg ON reports(message_id);
       CREATE TABLE IF NOT EXISTS meta (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
@@ -556,17 +568,29 @@ export class ChatRoom extends DurableObject<Env> {
       }
 
       case "restore_nick": {
-        if (att.restoredNick || typeof packet.nick !== "string") return;
-        att.restoredNick = true;
+        if (typeof packet.nick !== "string") return;
         const check = validateNick(packet.nick);
-        if (check.ok && !this.isNickTaken(check.nick, att.socketId)) {
-          att.nick = check.nick;
-          this.setAttachment(ws, att);
-          this.sendJson(ws, { type: "nick", nick: att.nick });
-          this.broadcastPresence();
-        } else {
-          this.setAttachment(ws, att);
+        if (check.ok) {
+          if (this.isNickTaken(check.nick, att.socketId)) {
+            for (const other of this.getActiveSockets()) {
+              if (other === ws) continue;
+              const o = this.getAttachment(other);
+              if (o && o.nick.toLowerCase() === check.nick.toLowerCase() && o.authorId === att.authorId) {
+                try { other.close(1000, "nick reclaimed"); } catch {}
+              }
+            }
+          }
+          if (!this.isNickTaken(check.nick, att.socketId)) {
+            const changed = att.nick !== check.nick;
+            att.nick = check.nick;
+            att.restoredNick = true;
+            this.setAttachment(ws, att);
+            this.sendJson(ws, { type: "nick", nick: att.nick });
+            if (changed) this.broadcastPresence();
+            return;
+          }
         }
+        this.setAttachment(ws, att);
         return;
       }
 
@@ -708,6 +732,11 @@ export class ChatRoom extends DurableObject<Env> {
         return;
       }
 
+      case "report": {
+        await this.reportMessage(ws, Number(packet.messageId), packet.reason);
+        return;
+      }
+
       case "input": {
         if (typeof packet.text !== "string") return;
         const clientId = sanitizeClientId(packet.clientId);
@@ -793,6 +822,44 @@ export class ChatRoom extends DurableObject<Env> {
     }
   }
 
+  private async reportMessage(ws: WebSocket, messageId: number, reasonRaw?: string): Promise<void> {
+    const att = this.getAttachment(ws);
+    if (!att) return;
+    if (!Number.isInteger(messageId) || messageId <= 0) {
+      this.sendNotice(ws, "Invalid message id.");
+      return;
+    }
+    const reasonRes = sanitizeText(reasonRaw ?? "abuse", 200);
+    const reason = reasonRes.ok ? reasonRes.text : "abuse";
+    const row = this.ctx.storage.sql
+      .exec<StoredMessageRow>("SELECT * FROM messages WHERE id = ?", messageId)
+      .toArray()[0];
+    if (!row) {
+      this.sendNotice(ws, "Message not found.");
+      return;
+    }
+    const reporterHash = await sha256Hex(att.authorId);
+    const existing = this.ctx.storage.sql
+      .exec<{ id: number }>("SELECT id FROM reports WHERE message_id = ? AND reporter_hash = ? LIMIT 1", messageId, reporterHash)
+      .toArray()[0];
+    if (existing) {
+      this.sendNotice(ws, "Report already recorded for this message.");
+      return;
+    }
+    this.ctx.storage.sql.exec(
+      "INSERT INTO reports (message_id, room, reporter_hash, author_hash, nick, text, reason, time) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      messageId,
+      this.roomName,
+      reporterHash,
+      row.author_id,
+      row.nick,
+      row.text,
+      reason,
+      Date.now(),
+    );
+    this.sendNotice(ws, "Report recorded. Thank you.");
+  }
+
   private async handleCommand(
     ws: WebSocket,
     att: SocketAttachment,
@@ -810,6 +877,17 @@ export class ChatRoom extends DurableObject<Env> {
         if (check.nick === att.nick) {
           this.sendNotice(ws, `You are already ${att.nick}.`);
           return;
+        }
+        if (this.isNickTaken(check.nick, att.socketId)) {
+          // Reclaim from same-author stale socket (after restore_auth) or stale socket with same nick.
+          for (const other of this.getActiveSockets()) {
+            if (other === ws) continue;
+            const o = this.getAttachment(other);
+            if (!o || o.nick.toLowerCase() !== check.nick.toLowerCase()) continue;
+            if (o.authorId === att.authorId || !att.restoredAuth) {
+              try { other.close(1000, "nick reclaimed"); } catch {}
+            }
+          }
         }
         if (this.isNickTaken(check.nick, att.socketId)) {
           this.sendNotice(ws, `Nickname "${check.nick}" is already in use in #${room}.`);

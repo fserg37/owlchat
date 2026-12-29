@@ -68,7 +68,8 @@ export type ClientPacket =
   | { type: "delete"; messageId: number }
   | { type: "typing"; active: boolean }
   | { type: "history_before"; beforeId: number; limit?: number }
-  | { type: "ping"; ts: number };
+  | { type: "ping"; ts: number }
+  | { type: "report"; messageId: number; reason?: string };
 
 const ROOM_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/;
 const NICK_BAD_RE = /[\s\p{Cc}\p{Cf}]/u;
