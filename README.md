@@ -55,6 +55,14 @@ Inspired by the protocol ideas of [OmaChat](https://chat.omachat.workers.dev/) (
 - **Admin moderation (`/auth`, `/topic`, `/kick`, `/mute`)**: set your own secret `ADMIN_TOKEN` on Cloudflare Workers (`npx wrangler secret put ADMIN_TOKEN`). In chat, under any nickname, run `/auth <your-token>` (validated timing-safely) to unlock `/topic`, `/kick`, and `/mute` for that session.
 - **Anti-abuse**: per-socket token-bucket rate limiter, 1000-character message cap, `resumeToken` mute continuity across reconnects, strict CSP headers on the web UI, and safe URL extraction.
 
+### 7. Versioned Systems, Community Ratings & Safe Promotion
+- **Stable and experimental branches**: `major.minor` (such as `1.2`) deploys a stable Worker; `major.minor.patch` (such as `1.3.0`) deploys an isolated preview Worker. Stable commits update their own endpoint and only update production when that line is community-selected.
+- **Fork-based contribution flow**: public contributors can submit PRs. A maintainer can approve an isolated PR preview; it has separate Durable Object storage and no production secrets or Workers AI binding. A reviewed and merged version branch is then eligible for voting.
+- **Weekly branch ratings**: the version menu shows live branches and current-week votes. Each local `authorToken` can vote once per UTC week and change that vote until the week ends; the server stores only its SHA-256 hash. This is a lightweight poll, not verified one-person-one-vote.
+- **Automatic stable promotion**: every Monday, a candidate needs at least 20 unique author IDs and strictly more than half of eligible votes for the exact commit. If nobody qualifies, production stays unchanged. A winning preview is merged into its matching stable line, tested, and deployed; ties do not promote.
+- **Branch menu and sharing**: the omalauncher widget can switch chat servers and share a public web link for a selected system. It can offer that branch's `.owl` file after confirmation; Android still requires the user to import the downloaded file through the launcher.
+- **Deployment prerequisites**: GitHub Actions needs `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, and `SYSTEMS_DEPLOY_TOKEN`; the last must also be set as a Cloudflare Worker secret. See [version branches and voting](docs/systems.md) (English) and [русская версия](docs/systems.ru.md).
+
 ---
 
 ## Repository Structure
@@ -64,7 +72,9 @@ owlchat/
 ├── README.md                  # English documentation (default)
 ├── HANDOFF.md                 # Concise maintainer / agent handoff notes
 ├── docs/
-│   ├── protocol.md            # Complete OwlChat v1.2.7 protocol spec
+│   ├── protocol.md            # WebSocket and HTTP protocol spec
+│   ├── systems.md             # Versioned branches, votes, previews, deploy setup
+│   ├── systems.ru.md          # Russian version of the systems guide
 │   ├── omachat-notes.md       # Study notes on OmaChat v1.0
 │   └── readme/                # 14 translated READMEs (15 languages total)
 ├── reference/
@@ -73,14 +83,20 @@ owlchat/
 │   ├── package.json
 │   ├── tsconfig.json
 │   ├── wrangler.jsonc
+│   ├── wrangler.preview.jsonc
+│   ├── wrangler.preview-upload.jsonc
 │   ├── src/
 │   │   ├── index.ts           # Worker router (/health, /translate, /upload, /img, /ws, /)
-│   │   ├── protocol.ts        # Types, validators, whisper parser, 50-lang allowlist
-│   │   ├── room.ts            # ChatRoom Durable Object (SQLite + WS Hibernation)
+│   │   ├── protocol.ts        # Types, validators, branch and vote rules, 50-lang allowlist
+│   │   ├── room.ts            # ChatRoom Durable Object (chat, ratings, votes, SQLite)
 │   │   ├── translate.ts       # GTX + Workers AI translation helper
 │   │   └── web.ts             # Single-file responsive web client
 │   └── test/
-│       └── protocol.test.mjs  # Unit tests (8/8 passing)
+│       └── protocol.test.mjs  # Protocol, version-branch, and election tests
+├── .github/workflows/
+│   ├── versioned-deploy.yml   # Deploy stable and experimental branches
+│   ├── weekly-promotion.yml   # Promote a qualified weekly vote winner
+│   └── pr-preview.yml         # Build PR previews without deployment credentials
 └── widget/
     ├── owlchat.owl            # omalauncher OWL 29 widget (v1.2.7)
     ├── preview.png            # Home tile preview

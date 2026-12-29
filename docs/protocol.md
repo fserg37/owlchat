@@ -5,6 +5,10 @@
 - **Image upload endpoint:** `POST /upload` (`{ room, mime, dataBase64, private? }` ≤ 350 KB) → `{ ok, id, url, private }`
 - **Image fetch endpoint:** `GET /img/<room>/<id>.<ext>` (private images require `?k=<accessKey>`)
 - **HTTP translate endpoint:** `POST /translate` (`{ text, target, source? }`)
+- **Version catalog and ratings:** `GET /systems`
+- **Vote endpoint:** `POST /systems/vote` (`{ token, branch, commit }`)
+- **Weekly election endpoint:** `GET /systems/election`
+- **Production activation endpoint:** `POST /systems/activate` (internal GitHub Actions use; requires the `SYSTEMS_DEPLOY_TOKEN` bearer secret)
 
 Rules:
 - `room` matches `^[a-z0-9][a-z0-9_-]{0,23}$` (defaults to `general`).
@@ -12,6 +16,11 @@ Rules:
 - All timestamps (`time`, `editedAt`, `until`) are Unix epoch **milliseconds**.
 - Maximum message text length: **1000** Unicode characters.
 - Maximum nickname length: **24** characters (no whitespace or control characters).
+- Stable system branches match `major.minor`; experimental branches match `major.minor.patch`.
+- Votes are keyed by the SHA-256 hash of a chat `authorToken`, branch, exact branch commit, and UTC week. One identity can change its ballot during the week.
+- A weekly promotion requires at least 20 unique identities and strictly more than 50% of all eligible ballots for the same branch commit.
+
+`GET /systems` returns live branch endpoints, branch readiness, current-week ratings, and the previous completed week's election result. A branch is voteable only when its isolated Worker reports the same branch name and commit SHA as GitHub. `POST /systems/vote` accepts only a ready branch and a valid client `authorToken`; the server stores its hash, never the token. Exact tie ordering prefers older stable branches, but a tie does not qualify as a winner.
 
 ## Client → Server Packets
 

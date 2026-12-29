@@ -19,7 +19,11 @@ import {
   sanitizeRoom,
   sanitizeText,
   sha256Hex,
+  strictMajorityWinner,
+  systemBranchKind,
+  systemBranchTieBreak,
   timingSafeEqual,
+  utcWeekStart,
   validateEmoji,
   validateNick,
   type ChatEvent,
@@ -27,6 +31,7 @@ import {
   type EventKind,
   type RateState,
   type StoredMessageRow,
+  type SystemVoteCount,
 } from "./protocol";
 import { translateText } from "./translate";
 
@@ -46,6 +51,108 @@ interface SocketAttachment {
   restoredNick: boolean;
   restoredAuth: boolean;
   resumedModeration: boolean;
+}
+
+interface VersionedBranch {
+  branch: string;
+  kind: "stable" | "preview";
+  commit: string;
+  url: string;
+  ready: boolean;
+  reason?: "not_deployed" | "unreachable";
+}
+
+interface GitHubBranch {
+  name?: unknown;
+  commit?: { sha?: unknown };
+}
+
+interface SqlVoteCount extends Record<string, string | number | null> {
+  branch: string;
+  commit: string;
+  votes: number;
+}
+
+interface CachedVersionedBranches {
+  repository: string;
+  expiresAt: number;
+  branches: VersionedBranch[];
+}
+
+let versionedBranchesCache: CachedVersionedBranches | null = null;
+const BRANCH_CACHE_MS = 5 * 60 * 1000;
+const ELECTION_MIN_VOTES = 20;
+
+function systemsJson(body: unknown, init: ResponseInit = {}): Response {
+  const headers = new Headers(init.headers);
+  headers.set("Access-Control-Allow-Origin", "*");
+  headers.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  headers.set("Cache-Control", "no-store");
+  return Response.json(body, { ...init, headers });
+}
+
+async function getVersionedBranches(env: Env, refresh = false): Promise<VersionedBranch[]> {
+  const repository = env.GITHUB_REPOSITORY ?? "fserg37/owlchat";
+  const subdomain = env.WORKERS_SUBDOMAIN ?? "omch";
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || !/^[a-z0-9-]+$/.test(subdomain)) {
+    throw new Error("Invalid branch catalog configuration.");
+  }
+  if (
+    !refresh &&
+    versionedBranchesCache?.repository === repository &&
+    versionedBranchesCache.expiresAt > Date.now()
+  ) {
+    return versionedBranchesCache.branches;
+  }
+
+  const response = await fetch(`https://api.github.com/repos/${repository}/branches?per_page=100`, {
+    headers: {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "OwlChat-branch-catalog",
+    },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error(`GitHub branch catalog returned ${response.status}.`);
+  const entries = (await response.json()) as GitHubBranch[];
+  if (!Array.isArray(entries)) throw new Error("GitHub branch catalog response is invalid.");
+
+  const candidates = entries.flatMap((entry): Omit<VersionedBranch, "ready" | "reason">[] => {
+    if (typeof entry.name !== "string" || typeof entry.commit?.sha !== "string") return [];
+    const kind = systemBranchKind(entry.name);
+    if (!kind || !/^[a-f0-9]{40}$/i.test(entry.commit.sha)) return [];
+    const workerName = `owlchat-${entry.name.replaceAll(".", "-")}`;
+    return [{
+      branch: entry.name,
+      kind,
+      commit: entry.commit.sha.toLowerCase(),
+      url: `https://${workerName}.${subdomain}.workers.dev`,
+    }];
+  });
+
+  const branches = await Promise.all(candidates.map(async (candidate): Promise<VersionedBranch> => {
+    try {
+      const healthResponse = await fetch(`${candidate.url}/health`, {
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!healthResponse.ok) return { ...candidate, ready: false, reason: "not_deployed" };
+      const health = (await healthResponse.json()) as { branch?: unknown; commit?: unknown };
+      const ready = health.branch === candidate.branch && health.commit === candidate.commit;
+      return {
+        ...candidate,
+        ready,
+        reason: ready ? undefined : "not_deployed",
+      };
+    } catch {
+      return { ...candidate, ready: false, reason: "unreachable" };
+    }
+  }));
+  versionedBranchesCache = {
+    repository,
+    expiresAt: Date.now() + BRANCH_CACHE_MS,
+    branches,
+  };
+  return branches;
 }
 
 export class ChatRoom extends DurableObject<Env> {
@@ -127,6 +234,15 @@ export class ChatRoom extends DurableObject<Env> {
         bytes BLOB NOT NULL,
         time INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS system_votes (
+        voter_hash TEXT NOT NULL,
+        week_start INTEGER NOT NULL,
+        branch TEXT NOT NULL,
+        commit_sha TEXT NOT NULL,
+        cast_at INTEGER NOT NULL,
+        PRIMARY KEY (voter_hash, week_start)
+      );
+      CREATE INDEX IF NOT EXISTS idx_system_votes_week ON system_votes(week_start);
     `);
 
     // Safe migration for rooms created with v1.0 schema.
@@ -575,10 +691,216 @@ export class ChatRoom extends DurableObject<Env> {
     return `owl_${Date.now().toString(36).slice(-4)}`;
   }
 
+  private systemSnapshot(branches: VersionedBranch[], now: number): Response {
+    const currentWeek = utcWeekStart(now);
+    const completedWeek = currentWeek - 7 * 24 * 60 * 60 * 1000;
+    const sql = this.ctx.storage.sql;
+    const currentCounts = sql.exec<SqlVoteCount>(
+      "SELECT branch, commit_sha AS commit, COUNT(*) AS votes FROM system_votes WHERE week_start = ? GROUP BY branch, commit_sha",
+      currentWeek,
+    ).toArray();
+    const completedCounts = sql.exec<SqlVoteCount>(
+      "SELECT branch, commit_sha AS commit, COUNT(*) AS votes FROM system_votes WHERE week_start = ? GROUP BY branch, commit_sha",
+      completedWeek,
+    ).toArray();
+    const currentTotal = sql.exec<{ total: number }>(
+      "SELECT COUNT(*) AS total FROM system_votes WHERE week_start = ?",
+      currentWeek,
+    ).toArray()[0]?.total ?? 0;
+    const completedTotal = sql.exec<{ total: number }>(
+      "SELECT COUNT(*) AS total FROM system_votes WHERE week_start = ?",
+      completedWeek,
+    ).toArray()[0]?.total ?? 0;
+
+    const activeBranch = this.getMeta("active_system", "1.2");
+    const activeCommit = this.getMeta("active_commit");
+    const countFor = (branch: string, commit: string, counts: SystemVoteCount[]): number =>
+      counts.find((item) => item.branch === branch && item.commit === commit)?.votes ?? 0;
+    const systems = branches
+      .map((item) => ({
+        ...item,
+        votes: countFor(item.branch, item.commit, currentCounts),
+        active: item.branch === activeBranch,
+        productionUrl: item.branch === activeBranch ? this.env.PRODUCTION_URL ?? "https://owlchat.omch.workers.dev" : undefined,
+      }))
+      .sort((a, b) => b.votes - a.votes || systemBranchTieBreak(a.branch, b.branch));
+    const eligibleCompletedCounts = completedCounts.filter((item) =>
+      branches.some((branch) => branch.ready && branch.branch === item.branch && branch.commit === item.commit),
+    );
+    const winner = strictMajorityWinner(eligibleCompletedCounts, completedTotal, ELECTION_MIN_VOTES);
+    const winnerBranch = winner ? branches.find((item) => item.branch === winner.branch && item.commit === winner.commit) : undefined;
+    const response = {
+      ok: true,
+      activeBranch,
+      activeCommit: activeCommit || null,
+      week: {
+        start: currentWeek,
+        endsAt: currentWeek + 7 * 24 * 60 * 60 * 1000,
+        voters: currentTotal,
+        minimumVotes: ELECTION_MIN_VOTES,
+      },
+      systems,
+      election: {
+        weekStart: completedWeek,
+        voters: completedTotal,
+        minimumVotes: ELECTION_MIN_VOTES,
+        winner: winner && winnerBranch
+          ? {
+              branch: winner.branch,
+              commit: winner.commit,
+              votes: winner.votes,
+              stableBranch: winner.branch.split(".").slice(0, 2).join("."),
+            }
+          : null,
+      },
+    };
+    return systemsJson(response);
+  }
+
+  private async fetchSystems(): Promise<Response> {
+    const branches = await getVersionedBranches(this.env);
+    return this.systemSnapshot(branches, Date.now());
+  }
+
   async fetch(request: Request): Promise<Response> {
     this.ensureSchema();
     const url = new URL(request.url);
     const room = this.getRoomNameFromSocketsOrMeta(url.searchParams.get("room") ?? "general");
+
+    if (url.pathname === "/systems" || url.pathname === "/systems/election") {
+      if (request.method === "OPTIONS") {
+        return new Response(null, {
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type, Authorization",
+          },
+        });
+      }
+      if (request.method !== "GET") {
+        return Response.json({ ok: false, error: "method_not_allowed" }, { status: 405 });
+      }
+      try {
+        return await this.fetchSystems();
+      } catch (error) {
+        console.error("Could not load versioned systems.", error);
+        return systemsJson(
+          { ok: false, error: "branch_catalog_unavailable" },
+          { status: 502 },
+        );
+      }
+    }
+
+    if (url.pathname === "/systems/vote" && request.method === "OPTIONS") {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Allow-Methods": "POST, OPTIONS",
+          "Access-Control-Allow-Headers": "Content-Type",
+        },
+      });
+    }
+    if (url.pathname === "/systems/vote" && request.method !== "POST") {
+      return systemsJson({ ok: false, error: "method_not_allowed" }, { status: 405 });
+    }
+
+    if (url.pathname === "/systems/vote" && request.method === "POST") {
+      let body: { token?: string; branch?: string; commit?: string };
+      try {
+        body = (await request.json()) as { token?: string; branch?: string; commit?: string };
+      } catch {
+        return systemsJson({ ok: false, error: "invalid_json" }, { status: 400 });
+      }
+      if (
+        typeof body.token !== "string" ||
+        body.token.length < 32 ||
+        body.token.length > 128 ||
+        typeof body.branch !== "string" ||
+        systemBranchKind(body.branch) === null ||
+        typeof body.commit !== "string" ||
+        !/^[a-f0-9]{40}$/i.test(body.commit)
+      ) {
+        return systemsJson({ ok: false, error: "invalid_vote" }, { status: 400 });
+      }
+      const commit = body.commit.toLowerCase();
+      let branches: VersionedBranch[];
+      try {
+        branches = await getVersionedBranches(this.env);
+      } catch (error) {
+        console.error("Could not validate a system vote.", error);
+        return systemsJson(
+          { ok: false, error: "branch_catalog_unavailable" },
+          { status: 502 },
+        );
+      }
+      const candidate = branches.find((item) => item.branch === body.branch && item.commit === commit);
+      if (!candidate?.ready) {
+        return systemsJson(
+          { ok: false, error: "system_not_ready" },
+          { status: 409 },
+        );
+      }
+      const voterHash = await sha256Hex(body.token);
+      const weekStart = utcWeekStart(Date.now());
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO system_votes (voter_hash, week_start, branch, commit_sha, cast_at) VALUES (?, ?, ?, ?, ?)",
+        voterHash,
+        weekStart,
+        candidate.branch,
+        candidate.commit,
+        Date.now(),
+      );
+      return systemsJson({ ok: true, branch: candidate.branch, weekStart });
+    }
+
+    if (url.pathname === "/systems/activate" && request.method !== "POST") {
+      return systemsJson({ ok: false, error: "method_not_allowed" }, { status: 405 });
+    }
+
+    if (url.pathname === "/systems/activate" && request.method === "POST") {
+      const expectedToken = this.env.SYSTEMS_DEPLOY_TOKEN ?? "";
+      const authorization = request.headers.get("Authorization") ?? "";
+      if (!expectedToken || !timingSafeEqual(authorization, `Bearer ${expectedToken}`)) {
+        return systemsJson(
+          { ok: false, error: "unauthorized" },
+          { status: 401 },
+        );
+      }
+      let body: { branch?: string; commit?: string };
+      try {
+        body = (await request.json()) as { branch?: string; commit?: string };
+      } catch {
+        return systemsJson({ ok: false, error: "invalid_json" }, { status: 400 });
+      }
+      if (
+        typeof body.branch !== "string" ||
+        systemBranchKind(body.branch) === null ||
+        typeof body.commit !== "string" ||
+        !/^[a-f0-9]{40}$/i.test(body.commit)
+      ) {
+        return systemsJson({ ok: false, error: "invalid_system" }, { status: 400 });
+      }
+      const commit = body.commit.toLowerCase();
+      let branches: VersionedBranch[];
+      try {
+        branches = await getVersionedBranches(this.env, true);
+      } catch (error) {
+        console.error("Could not validate the active system.", error);
+        return systemsJson(
+          { ok: false, error: "branch_catalog_unavailable" },
+          { status: 502 },
+        );
+      }
+      const candidate = branches.find((item) => item.branch === body.branch && item.commit === commit);
+      if (!candidate?.ready) {
+        return systemsJson({ ok: false, error: "system_not_ready" }, { status: 409 });
+      }
+      this.setMeta("active_system", candidate.branch);
+      this.setMeta("active_commit", candidate.commit);
+      return systemsJson({ ok: true, activeBranch: candidate.branch, activeCommit: candidate.commit });
+    }
 
     if (url.pathname === "/upload" && request.method === "POST") {
       let body: { dataBase64?: string; mime?: string; private?: boolean };

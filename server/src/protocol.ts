@@ -18,7 +18,56 @@ export const SUPPORTED_LANGS = [
   "ms", "tl", "hi", "bn", "ur", "ar", "fa", "he", "sw", "ca",
 ] as const;
 
+export type SystemBranchKind = "stable" | "preview";
+
+export interface SystemVoteCount {
+  branch: string;
+  commit: string;
+  votes: number;
+}
+
 const LANG_SET = new Set<string>(SUPPORTED_LANGS);
+const SYSTEM_BRANCH_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?$/;
+
+export function systemBranchKind(branch: string): SystemBranchKind | null {
+  const match = branch.match(SYSTEM_BRANCH_RE);
+  if (!match) return null;
+  return match[3] === undefined ? "stable" : "preview";
+}
+
+export function systemBranchWorkerName(branch: string): string | null {
+  return systemBranchKind(branch) ? `owlchat-${branch.replaceAll(".", "-")}` : null;
+}
+
+export function systemBranchTieBreak(a: string, b: string): number {
+  const aKind = systemBranchKind(a);
+  const bKind = systemBranchKind(b);
+  if (aKind !== bKind) return aKind === "stable" ? -1 : 1;
+  const aParts = a.split(".").map(Number);
+  const bParts = b.split(".").map(Number);
+  for (let i = 0; i < Math.min(aParts.length, bParts.length); i++) {
+    if (aParts[i] !== bParts[i]) return aParts[i] - bParts[i];
+  }
+  return aParts.length - bParts.length;
+}
+
+export function utcWeekStart(timestamp: number): number {
+  const date = new Date(timestamp);
+  const daysSinceMonday = (date.getUTCDay() + 6) % 7;
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCDate(date.getUTCDate() - daysSinceMonday);
+  return date.getTime();
+}
+
+export function strictMajorityWinner(
+  counts: SystemVoteCount[],
+  totalVotes: number,
+  minimumVotes = 20,
+): SystemVoteCount | null {
+  if (totalVotes < minimumVotes) return null;
+  const winners = counts.filter((entry) => entry.votes * 2 > totalVotes);
+  return winners.length === 1 ? winners[0] : null;
+}
 
 export type EventKind = "message" | "action" | "system";
 

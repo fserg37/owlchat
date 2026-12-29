@@ -12,6 +12,12 @@ export interface Env {
   MAX_MESSAGE_LENGTH?: string;
   ALLOWED_ORIGINS?: string;
   ADMIN_TOKEN?: string;
+  SYSTEMS_DEPLOY_TOKEN?: string;
+  GITHUB_REPOSITORY?: string;
+  WORKERS_SUBDOMAIN?: string;
+  PRODUCTION_URL?: string;
+  BUILD_BRANCH?: string;
+  BUILD_COMMIT?: string;
 }
 
 function isOriginAllowed(request: Request, env: Env): boolean {
@@ -36,7 +42,7 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Referrer-Policy": "no-referrer",
   "Cache-Control": "no-store",
   "Content-Security-Policy":
-    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self' https://*.workers.dev ws: wss:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
 };
 
 export default {
@@ -49,12 +55,41 @@ export default {
           ok: true,
           service: "owlchat",
           version: "1.2.7",
+          branch: env.BUILD_BRANCH ?? "main",
+          commit: env.BUILD_COMMIT ?? null,
           rooms: parseDefaultRooms(env.DEFAULT_ROOMS),
           languages: SUPPORTED_LANGS.length,
           aiBound: Boolean(env.AI),
         },
         { headers: { "Cache-Control": "no-store" } },
       );
+    }
+
+    if (["/systems", "/systems/election", "/systems/vote", "/systems/activate"].includes(url.pathname)) {
+      if (request.method === "OPTIONS") {
+        return new Response(null, {
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type, Authorization",
+          },
+        });
+      }
+      if (
+        (url.pathname === "/systems" || url.pathname === "/systems/election") &&
+        request.method !== "GET"
+      ) {
+        return Response.json({ ok: false, error: "method_not_allowed" }, { status: 405 });
+      }
+      if (
+        (url.pathname === "/systems/vote" || url.pathname === "/systems/activate") &&
+        request.method !== "POST"
+      ) {
+        return Response.json({ ok: false, error: "method_not_allowed" }, { status: 405 });
+      }
+      const stub = env.CHAT_ROOMS.get(env.CHAT_ROOMS.idFromName("general"));
+      return stub.fetch(new Request(url.toString(), request));
     }
 
     if (url.pathname === "/translate") {

@@ -7,8 +7,12 @@
   - WebSocket: `wss://owlchat.omch.workers.dev/ws?room=<slug>`
   - Image upload: `POST /upload` (`{room, mime, dataBase64, private?}` ≤ 350 KB) → `GET /img/<room>/<id>.<ext>` (with `?k=<accessKey>` for private images)
   - Translate: `POST /translate` (`{text, target, source?}`)
+- **Version registry:** `GET /systems`, `POST /systems/vote`, `GET /systems/election`, authenticated `POST /systems/activate`
+- **Branch names:** stable `major.minor`; experimental `major.minor.patch`; branch Workers are `owlchat-<dots-as-dashes>.omch.workers.dev`
+- **Community promotion:** previous completed UTC week; one ballot per author token and week; at least 20 unique IDs and strictly more than 50% for the same branch commit
 - **Installed OWL widget:** `/root/.config/omalauncher/widgets/owlchat.owl` (synced with `widget/owlchat.owl`, v1.2.7)
 - **Server deploy:** `cd /root/owlchat/server && npm run typecheck && npm test && npx wrangler deploy`
+- **GitHub deployment secrets still needed:** `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, and `SYSTEMS_DEPLOY_TOKEN`; set `SYSTEMS_DEPLOY_TOKEN` on the Worker too. The `preview-deploy` environment should require maintainer approval.
 - **Enable admin `/auth`, `/topic`, `/kick`, `/mute`:**
   ```bash
   cd /root/owlchat/server
@@ -18,11 +22,12 @@
 
 ## Architecture Map
 - `server/src/index.ts` — Worker router (`/health`, `/translate`, `/upload`, `/img/:room/:id(.ext)?`, `/ws`, `/`)
-- `server/src/room.ts` — `ChatRoom` Durable Object (WebSocket Hibernation + SQLite tables: `messages`, `reactions`, `translations`, `mutes`, `reports`, `meta`, `images`)
+- `server/src/room.ts` — `ChatRoom` Durable Object (WebSocket Hibernation + SQLite chat, image, report, and system-vote tables)
 - `server/src/translate.ts` — GTX auto-detect + Cloudflare Workers AI `@cf/meta/m2m100-1.2b` fallback
 - `server/src/protocol.ts` — validators, room/nick/URL/emoji checks, `parseWhisper` (`!@nick`), rate limiter, 50-lang allowlist
 - `server/src/web.ts` — single-file embedded responsive web client (themes, 50 langs, camera/file upload with adaptive JPEG compression, private messages & private images, opt-in private auto-translate with warning dialog, slash menu, mentions)
 - `widget/owlchat.owl` — omalauncher OWL 29 widget (50-language `strings`, system-language default, themes, auto-translate + opt-in private translate with warning banner, private messages & `🔒` toggles, slash menu, replies, fixed emoji reactions, tap-to-load images, camera upload button, block/report)
+- `.github/workflows/` — versioned branch deployment, PR previews, and weekly winner promotion; see `docs/systems.md` for required secrets and approval setup
 
 ## Key Fixes Applied Through v1.2.7
 1. **Reactions rendering in OWL:** switched from `entries(msg.reactions)` + `entry[0]`/`entry[1]` to `keys(msg.reactions)` + `get(msg.reactions, emoji, [])` (fixed literal `… 0` bug).

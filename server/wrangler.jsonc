@@ -25,6 +25,10 @@
   },
   "vars": {
     "DEFAULT_ROOMS": "general,dev,random,ru",
-    "MAX_MESSAGE_LENGTH": "1000"
+    "MAX_MESSAGE_LENGTH": "1000",
+    "GITHUB_REPOSITORY": "fserg37/owlchat",
+    "WORKERS_SUBDOMAIN": "omch",
+    "PRODUCTION_URL": "https://owlchat.omch.workers.dev",
+    "BUILD_BRANCH": "1.2"
   }
 }

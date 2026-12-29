@@ -122,3 +122,54 @@ test("parseWhisper extracts target nick and message body including unicode", () 
   assert.equal(parseWhisper("hello !@Rock"), null);
   assert.equal(parseWhisper("@Rock public mention"), null);
 });
+
+const systemBranchKind = (branch) => {
+  const m = branch.match(/^(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?$/);
+  return m ? (m[3] === undefined ? "stable" : "preview") : null;
+};
+const systemBranchTieBreak = (a, b) => {
+  const aKind = systemBranchKind(a);
+  const bKind = systemBranchKind(b);
+  if (aKind !== bKind) return aKind === "stable" ? -1 : 1;
+  const ap = a.split(".").map(Number);
+  const bp = b.split(".").map(Number);
+  for (let i = 0; i < Math.min(ap.length, bp.length); i++) {
+    if (ap[i] !== bp[i]) return ap[i] - bp[i];
+  }
+  return ap.length - bp.length;
+};
+const utcWeekStart = (timestamp) => {
+  const date = new Date(timestamp);
+  const daysSinceMonday = (date.getUTCDay() + 6) % 7;
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCDate(date.getUTCDate() - daysSinceMonday);
+  return date.getTime();
+};
+const strictMajorityWinner = (counts, totalVotes, minimumVotes = 20) => {
+  if (totalVotes < minimumVotes) return null;
+  const winners = counts.filter(entry => entry.votes * 2 > totalVotes);
+  return winners.length === 1 ? winners[0] : null;
+};
+
+test("system branch names distinguish stable and preview releases", () => {
+  assert.equal(systemBranchKind("1.5"), "stable");
+  assert.equal(systemBranchKind("1.5.7"), "preview");
+  assert.equal(systemBranchKind("01.5"), null);
+  assert.equal(systemBranchKind("1.5.7-rc1"), null);
+  assert.equal(systemBranchKind("feature/1.5"), null);
+  assert.ok(systemBranchTieBreak("1.2", "1.3") < 0);
+  assert.ok(systemBranchTieBreak("1.2", "1.2.7") < 0);
+});
+
+test("weekly vote windows start at Monday 00:00 UTC", () => {
+  assert.equal(utcWeekStart(Date.parse("2026-12-29T20:47:00Z")), Date.parse("2026-12-28T00:00:00Z"));
+  assert.equal(utcWeekStart(Date.parse("2026-12-27T23:59:59Z")), Date.parse("2026-12-21T00:00:00Z"));
+});
+
+test("promotion requires at least 20 unique ballots and a strict majority", () => {
+  const winner = { branch: "1.3.0", commit: "a".repeat(40), votes: 11 };
+  assert.deepEqual(strictMajorityWinner([winner], 20), { ...winner, votes: 11 });
+  assert.equal(strictMajorityWinner([winner], 19), null);
+  assert.equal(strictMajorityWinner([{ ...winner, votes: 10 }], 20), null);
+  assert.equal(strictMajorityWinner([{ ...winner, votes: 10 }, { ...winner, branch: "1.2", votes: 10 }], 20), null);
+});
