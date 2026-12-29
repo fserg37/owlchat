@@ -109,7 +109,12 @@ widget "OwlChat" {
   state hasMore = false
 
   source systemCatalog = http("https://owlchat.omch.workers.dev/systems") json every 60s
-  let selectedSystemRows = (systemCatalog.systems ?? []).filter(s => s.branch == systemBranch)
+  let catalogReady = systemCatalog.ok ?? false
+  let availableSystems = systemCatalog.systems ?? [
+    {branch: "1.2", kind: "stable", commit: "", url: "https://owlchat-1-2.omch.workers.dev", ready: true, votes: 0, active: true, productionUrl: "https://owlchat.omch.workers.dev"},
+    {branch: "1.3.0", kind: "preview", commit: "", url: "https://owlchat-1-3-0.omch.workers.dev", ready: true, votes: 0, active: false}
+  ]
+  let selectedSystemRows = availableSystems.filter(s => s.branch == systemBranch)
   let selectedSystem = first(selectedSystemRows)
   let systemVotes = selectedSystem != null ? selectedSystem.votes : 0
   let systemVoters = systemCatalog.week.voters ?? 0
@@ -551,6 +556,13 @@ widget "OwlChat" {
       Text { text: "OWLCHAT // #${room}"; font: mono; fontSize: 11.5; bold: true; color: pal.accent; maxLines: 1; weight: 1 }
       Text { text: connected ? "● ${len(users)}" : "○"; font: mono; fontSize: 10.5; color: connected ? pal.ok : pal.muted }
     }
+    Text {
+      text: "★ ${systemBranch} ▾"
+      font: mono
+      fontSize: 9.5
+      color: pal.accent
+      onTap: { systemsOpen = true; screen() }
+    }
     Box { fill: width; height: 1; background: pal.border }
     Column {
       gap: 3
@@ -691,7 +703,10 @@ widget "OwlChat" {
               background: pal.panel
               Text { text: "OwlChat systems • widget 1.3.0"; font: mono; fontSize: 10; bold: true; color: pal.accent }
               Text { text: "Choose a ready server. GET means update this widget first. Votes reset Monday UTC; 20 votes and >50% are required for promotion."; font: mono; fontSize: 9; color: pal.muted; maxLines: 3 }
-              for system in (systemCatalog.systems ?? []) {
+              if !catalogReady {
+                Text { text: "Live ratings are unavailable; known deployed servers can still be selected."; font: mono; fontSize: 9; color: pal.warn; maxLines: 2 }
+              }
+              for system in availableSystems {
                 Row {
                   fill: width
                   gap: 5
@@ -734,15 +749,17 @@ widget "OwlChat" {
                     }
                   }
                   Text {
-                    text: "VOTE"
+                    text: catalogReady ? "VOTE" : "OFF"
                     font: mono
                     fontSize: 9
-                    color: pal.accent
+                    color: catalogReady ? pal.accent : pal.muted
                     onTap: {
-                      if authorToken != null {
-                        systemVoteResult = post("https://owlchat.omch.workers.dev/systems/vote", {token: authorToken, branch: system.branch, commit: system.commit})
-                      } else {
-                        systemVoteResult = {ok: false, err: "Connect to chat first."}
+                      if catalogReady {
+                        if authorToken != null {
+                          systemVoteResult = post("https://owlchat.omch.workers.dev/systems/vote", {token: authorToken, branch: system.branch, commit: system.commit})
+                        } else {
+                          systemVoteResult = {ok: false, err: "Connect to chat first."}
+                        }
                       }
                     }
                   }
@@ -754,16 +771,18 @@ widget "OwlChat" {
                   gap: 5
                   align: center
                   Text {
-                    text: "★ VOTE"
+                    text: catalogReady ? "★ VOTE" : "RATING OFFLINE"
                     font: mono
                     fontSize: 10
                     bold: true
-                    color: btnFg
-                    background: pal.accent
+                    color: catalogReady ? btnFg : pal.muted
+                    background: catalogReady ? pal.accent : pal.chipBg
                     radius: 4 * corners
                     padding: [7, 4]
                     onTap: {
-                      if authorToken != null {
+                      if !catalogReady {
+                        systemVoteResult = {ok: false, err: "Live ratings are unavailable."}
+                      } else if authorToken != null {
                         systemVoteResult = post("https://owlchat.omch.workers.dev/systems/vote", {token: authorToken, branch: selectedSystem.branch, commit: selectedSystem.commit})
                       } else {
                         systemVoteResult = {ok: false, err: "Connect to chat first."}
