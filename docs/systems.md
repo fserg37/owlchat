@@ -21,9 +21,9 @@ Every Monday, GitHub Actions reads the completed week's result. If an experiment
 
 ## Widget controls and sharing
 
-The systems menu displays the branch, its current-week rating, and whether its Worker is ready. **Use** switches the chat connection to that branch; **Vote** records the current device identity's ballot. **Share** opens Android's share sheet with a link to the selected system, so people can try the web client without installing omalauncher.
+The widget and web client show branch ratings and readiness. The web client can switch to any ready branch. In the widget, **Use** switches between the versioned Workers explicitly compiled into that `.owl` release; this protects its secret chat identity token because the launcher requires WebSocket hosts to be literal in the widget source. A ready branch not compiled into the current widget is marked **Get**: download and import that branch's widget to add its host. The menu's **Vote** action records the current chat identity's ballot. **Share** opens Android's share sheet with a link to the selected system, so people can try the web client without installing omalauncher.
 
-The menu can offer the selected branch's `.owl` file after the user confirms. OWL widgets cannot overwrite or install their own files: Android opens the download, and the user still imports or replaces the file through the launcher. Branch selection itself only changes the server endpoint and does not replace widget code.
+The menu can offer the selected branch's `.owl` file after the user confirms. OWL widgets cannot overwrite or install their own files: Android opens the download, and the user still imports or replaces the file through the launcher. Branch selection itself only changes the server endpoint and does not replace widget code. When creating a new version line, its widget source must explicitly include that versioned Worker URL and its matching `Origin` before that build can connect to it; other clients can still view and vote for the branch.
 
 ## GitHub and Cloudflare setup
 

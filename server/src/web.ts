@@ -1,5 +1,6 @@
-export function renderWebHtml(defaultRooms: string[]): string {
+export function renderWebHtml(defaultRooms: string[], buildBranch = "1.2"): string {
   const roomsJson = JSON.stringify(defaultRooms);
+  const buildBranchJson = JSON.stringify(buildBranch);
   return `<!doctype html>
 <html lang="en" data-theme="system">
 <head>
@@ -65,6 +66,15 @@ export function renderWebHtml(defaultRooms: string[]): string {
     .hdr-btn, .hdr-select { background: var(--panel-2); color: var(--fg); border: 1px solid var(--border); padding: 3px 7px; font: inherit; font-size: 11.5px; cursor: pointer; border-radius: 3px; }
     .hdr-btn:hover, .hdr-select:hover { border-color: var(--accent); }
     .hdr-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .systems-panel { position: absolute; top: 48px; right: 8px; z-index: 20; width: min(440px, calc(100vw - 20px)); max-height: 72vh; overflow: auto; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+    .systems-panel[hidden] { display: none; }
+    .systems-info { color: var(--muted); font-size: 11px; margin: 4px 0 8px; }
+    .system-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 8px; padding: 7px 0; border-top: 1px solid var(--border); }
+    .system-name { font-weight: 700; }
+    .system-meta { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+    .system-actions { display: flex; flex-wrap: wrap; gap: 4px; grid-column: 1 / -1; }
+    .system-btn { background: var(--panel-2); color: var(--fg); border: 1px solid var(--border); padding: 3px 7px; font: inherit; font-size: 11px; cursor: pointer; border-radius: 3px; }
+    .system-btn:disabled { opacity: .5; cursor: default; }
     #status { font-size: 11px; padding: 2px 7px; border: 1px solid var(--border); color: var(--muted); border-radius: 3px; }
     #status.ok { color: var(--green); border-color: var(--green); }
     #nick-editor { display: none; gap: 6px; padding: 6px 12px; background: var(--panel-2); border-bottom: 1px solid var(--border); align-items: center; }
@@ -152,9 +162,11 @@ export function renderWebHtml(defaultRooms: string[]): string {
       <label class="priv-chk" id="tr-priv-wrap" style="font-size:11px;display:inline-flex;align-items:center;gap:3px;color:var(--yellow);cursor:pointer;white-space:nowrap" title="Translate private messages (sends unencrypted text to Google Translate / Workers AI)"><input type="checkbox" id="tr-priv-chk"> 🔒 TR</label>
       <button class="hdr-btn" id="sound-btn" type="button" title="Mention sound">🔕</button>
       <button class="hdr-btn" id="theme-btn" type="button" title="Theme">◐ system</button>
+      <button class="hdr-btn" id="systems-btn" type="button" aria-expanded="false">★ ${buildBranch}</button>
       <button class="hdr-btn" id="users-toggle" type="button">👥 0</button>
       <span id="status">CONNECTING</span>
     </header>
+    <div class="systems-panel" id="systems-panel" role="dialog" aria-label="OwlChat systems" hidden></div>
     <div id="nick-editor">
       <input id="nick-input" maxlength="24" placeholder="New nickname">
       <button class="hdr-btn active" id="nick-save" type="button">SAVE</button>
@@ -207,6 +219,7 @@ export function renderWebHtml(defaultRooms: string[]): string {
     (() => {
       "use strict";
       const DEFAULT_ROOMS = ${roomsJson};
+      const BUILD_BRANCH = ${buildBranchJson};
       const LANGS = [
         ["en","English"],["ru","Русский"],["kk","Қазақша"],["uk","Українська"],["be","Беларуская"],
         ["uz","Oʻzbek"],["ky","Кыргызча"],["az","Azərbaycan"],["hy","Հայերեն"],["ka","ქართული"],
@@ -260,6 +273,110 @@ export function renderWebHtml(defaultRooms: string[]): string {
       function applyTheme() {
         document.documentElement.setAttribute("data-theme", themeMode);
         $("theme-btn").textContent = (themeMode === "light" ? "☀ " : themeMode === "dark" ? "🌙 " : "◐ ") + themeMode;
+      }
+
+      function systemTargetUrl(system) {
+        const raw = system.active && system.productionUrl ? system.productionUrl : system.url;
+        const target = new URL(raw);
+        if (target.protocol !== "https:" || !target.hostname.endsWith(".workers.dev")) {
+          throw new Error("This system has an invalid URL.");
+        }
+        target.search = "";
+        target.hash = "";
+        return target;
+      }
+
+      async function loadSystems() {
+        const panel = $("systems-panel");
+        panel.replaceChildren();
+        const title = document.createElement("strong");
+        title.textContent = \`Systems · widget \${BUILD_BRANCH}\`;
+        panel.append(title);
+        const info = document.createElement("div");
+        info.className = "systems-info";
+        info.textContent = "Loading current ratings…";
+        panel.append(info);
+        try {
+          const response = await fetch("https://owlchat.omch.workers.dev/systems", { cache: "no-store" });
+          if (!response.ok) throw new Error(\`Systems API returned HTTP \${response.status}.\`);
+          const catalog = await response.json();
+          if (!catalog.ok || !Array.isArray(catalog.systems)) throw new Error("Systems API returned an invalid catalog.");
+          info.textContent = \`Week ends \${new Date(catalog.week.endsAt).toLocaleString()} · \${catalog.week.voters}/\${catalog.week.minimumVotes} minimum votes. Promotion needs >50%.\`;
+          const election = document.createElement("div");
+          election.className = "systems-info";
+          election.textContent = catalog.election.winner
+            ? \`Last winner: \${catalog.election.winner.branch} (\${catalog.election.winner.votes}/\${catalog.election.voters}); promotion runs Monday UTC.\`
+            : \`No qualified winner last week; production remains \${catalog.activeBranch}.\`;
+          panel.append(election);
+
+          for (const system of catalog.systems) {
+            const row = document.createElement("div");
+            row.className = "system-row";
+            const name = document.createElement("div");
+            name.className = "system-name";
+            name.textContent = \`\${system.branch}\${system.active ? " · production" : ""}\`;
+            const meta = document.createElement("div");
+            meta.className = "system-meta";
+            meta.textContent = \`\${system.ready ? "READY" : "OFFLINE"} · \${system.votes}/\${catalog.week.voters} votes · \${system.commit.slice(0, 7)}\`;
+            const actions = document.createElement("div");
+            actions.className = "system-actions";
+            const addButton = (label, action, disabled = false) => {
+              const button = document.createElement("button");
+              button.type = "button";
+              button.className = "system-btn";
+              button.textContent = label;
+              button.disabled = disabled;
+              button.addEventListener("click", action);
+              actions.append(button);
+            };
+            addButton("Use", () => {
+              const target = systemTargetUrl(system);
+              target.searchParams.set("room", room);
+              location.assign(target.toString());
+            }, !system.ready);
+            addButton("Vote", async () => {
+              const token = localStorage.getItem("owlchat-auth");
+              if (!token) {
+                info.textContent = "Connect to chat first to get your voter identity.";
+                return;
+              }
+              try {
+                const voteResponse = await fetch("https://owlchat.omch.workers.dev/systems/vote", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ token, branch: system.branch, commit: system.commit }),
+                });
+                const result = await voteResponse.json();
+                if (!voteResponse.ok || !result.ok) throw new Error(result.error || \`HTTP \${voteResponse.status}\`);
+                await loadSystems();
+              } catch (error) {
+                info.textContent = \`Vote failed: \${error.message}\`;
+              }
+            }, !system.ready);
+            addButton("Share", async () => {
+              try {
+                const target = systemTargetUrl(system);
+                target.searchParams.set("room", room);
+                if (navigator.share) await navigator.share({ title: \`OwlChat \${system.branch}\`, url: target.toString() });
+                else {
+                  await navigator.clipboard.writeText(target.toString());
+                  info.textContent = "System link copied.";
+                }
+              } catch (error) {
+                info.textContent = \`Could not share: \${error.message}\`;
+              }
+            }, !system.ready);
+            addButton("Get widget", () => {
+              if (!confirm(\`Download the \${system.branch} widget? Import it manually in omalauncher.\`)) return;
+              const download = new URL(\`https://github.com/fserg37/owlchat/raw/refs/heads/\${encodeURIComponent(system.branch)}/widget/owlchat.owl\`);
+              window.open(download.toString(), "_blank", "noopener,noreferrer");
+            });
+            row.append(name, meta, actions);
+            panel.append(row);
+          }
+        } catch (error) {
+          info.textContent = \`Could not load systems: \${error.message}\`;
+        }
       }
 
       function playPing() {
@@ -744,6 +861,20 @@ export function renderWebHtml(defaultRooms: string[]): string {
       $("theme-btn").onclick = () => {
         themeMode = THEMES[(THEMES.indexOf(themeMode) + 1) % THEMES.length];
         localStorage.setItem("owlchat-theme", themeMode);
+        const systemsButton = $("systems-btn");
+        const systemsPanel = $("systems-panel");
+        systemsButton.addEventListener("click", async () => {
+          systemsPanel.hidden = !systemsPanel.hidden;
+          systemsButton.setAttribute("aria-expanded", String(!systemsPanel.hidden));
+          if (!systemsPanel.hidden) await loadSystems();
+        });
+        document.addEventListener("click", event => {
+          if (!systemsPanel.hidden && !systemsPanel.contains(event.target) && event.target !== systemsButton) {
+            systemsPanel.hidden = true;
+            systemsButton.setAttribute("aria-expanded", "false");
+          }
+        });
+
         applyTheme();
         renderMessages();
       };

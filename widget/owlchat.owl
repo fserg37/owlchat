@@ -1,11 +1,11 @@
-// OwlChat v1.2.7 — multi-room terminal chat with auto-translation, themes, images & 50 languages.
+// OwlChat v1.3.0 — multi-room chat with version ratings, switching & sharing.
 // Backend: Cloudflare Workers + Durable Objects (SQLite) at owlchat.omch.workers.dev
 widget "OwlChat" {
   meta {
     owl: 29
     category: "fun"
-    description: "OwlChat: public chat via owlchat.omch.workers.dev. Auto-translate (Google Translate / Workers AI), themes, images by tap. Messages stored until removed by author/admin."
-    version: "1.2.7"
+    description: "OwlChat: multi-room chat, translation, images, version ratings and server switching."
+    version: "1.3.0"
     license: "MIT"
   }
   size: 4x3
@@ -89,6 +89,12 @@ widget "OwlChat" {
   state autoConnect = false persist
   state connectionRequested = false
   state room = "general" persist
+  state systemBranch = "1.3.0" persist
+  state systemUrl = "https://owlchat-1-3-0.omch.workers.dev" persist
+  state systemsOpen = false
+  state confirmWidgetDownload = false
+  state widgetDownloadBranch = ""
+  state systemVoteResult = null
   state serverRooms = ["general", "dev", "random", "ru"]
   state savedRooms = [] persist
   state roomFilterOpen = false
@@ -102,10 +108,22 @@ widget "OwlChat" {
   state latestId = 0
   state hasMore = false
 
-  // Native WebSocket — literal host allows encrypted `secret` tokens via `send()`.
+  source systemCatalog = http("https://owlchat.omch.workers.dev/systems") json every 60s
+  let selectedSystemRows = (systemCatalog.systems ?? []).filter(s => s.branch == systemBranch)
+  let selectedSystem = first(selectedSystemRows)
+  let systemVotes = selectedSystem != null ? selectedSystem.votes : 0
+  let systemVoters = systemCatalog.week.voters ?? 0
+
+  // Keep each WebSocket host literal so the launcher's secret-token checks remain effective.
   source chat = ws(
-    connectionRequested ? "wss://owlchat.omch.workers.dev/ws?room=${enc(room)}" : null,
-    {Origin: "https://owlchat.omch.workers.dev"}
+    connectionRequested
+      ? systemBranch == "1.2"
+        ? "wss://owlchat-1-2.omch.workers.dev/ws?room=${enc(room)}"
+        : systemBranch == "1.3.0"
+          ? "wss://owlchat-1-3-0.omch.workers.dev/ws?room=${enc(room)}"
+          : null
+      : null,
+    {Origin: systemBranch == "1.2" ? "https://owlchat-1-2.omch.workers.dev" : "https://owlchat-1-3-0.omch.workers.dev"}
   ) json status
 
   // Moderation / privacy
@@ -645,6 +663,154 @@ widget "OwlChat" {
           onTap: {
             themeMode = themeMode == "system" ? "dark" : themeMode == "dark" ? "light" : "system"
             haptic("light")
+          }
+        }
+        Box {
+          width: 154
+          Text {
+            text: "★ ${systemBranch} ${systemVotes}/${systemVoters} ▾"
+            font: mono
+            fontSize: 10
+            bold: true
+            color: pal.accent
+            background: pal.chipBg
+            border: 1
+            borderColor: pal.border
+            radius: 4 * corners
+            padding: [6, 3]
+            onTap: { systemsOpen = !systemsOpen; confirmWidgetDownload = false; haptic("light") }
+          }
+          Popup {
+            visible: systemsOpen
+            position: below
+            onDismiss: { systemsOpen = false; confirmWidgetDownload = false }
+            Column {
+              width: 280
+              gap: 5
+              padding: 8
+              background: pal.panel
+              Text { text: "OwlChat systems • widget 1.3.0"; font: mono; fontSize: 10; bold: true; color: pal.accent }
+              Text { text: "Choose a ready server. GET means update this widget first. Votes reset Monday UTC; 20 votes and >50% are required for promotion."; font: mono; fontSize: 9; color: pal.muted; maxLines: 3 }
+              for system in (systemCatalog.systems ?? []) {
+                Row {
+                  fill: width
+                  gap: 5
+                  align: center
+                  let canConnect = system.branch == "1.2" || system.branch == "1.3.0"
+                  Text {
+                    text: "${system.branch}${system.active ? " • production" : ""}  ★ ${system.votes}/${systemVoters}"
+                    font: mono
+                    fontSize: 10
+                    color: system.branch == systemBranch ? pal.accent : system.ready ? pal.fg : pal.muted
+                    weight: 1
+                    maxLines: 1
+                    onTap: {
+                      if system.ready && canConnect {
+                        systemBranch = system.branch
+                        systemUrl = system.active ? system.productionUrl : system.url
+                        connectionRequested = true
+                        systemsOpen = false
+                        confirmWidgetDownload = false
+                        haptic("light")
+                      }
+                    }
+                  }
+                  Text {
+                    text: system.ready ? (canConnect ? "USE" : "GET") : "OFF"
+                    font: mono
+                    fontSize: 9
+                    color: system.ready ? (canConnect ? pal.ok : pal.warn) : pal.muted
+                    onTap: {
+                      if system.ready && canConnect {
+                        systemBranch = system.branch
+                        systemUrl = system.active ? system.productionUrl : system.url
+                        connectionRequested = true
+                        systemsOpen = false
+                        haptic("light")
+                      } else if system.ready {
+                        widgetDownloadBranch = system.branch
+                        confirmWidgetDownload = true
+                      }
+                    }
+                  }
+                  Text {
+                    text: "VOTE"
+                    font: mono
+                    fontSize: 9
+                    color: pal.accent
+                    onTap: {
+                      if authorToken != null {
+                        systemVoteResult = post("https://owlchat.omch.workers.dev/systems/vote", {token: authorToken, branch: system.branch, commit: system.commit})
+                      } else {
+                        systemVoteResult = {ok: false, err: "Connect to chat first."}
+                      }
+                    }
+                  }
+                }
+              }
+              if selectedSystem != null {
+                Row {
+                  fill: width
+                  gap: 5
+                  align: center
+                  Text {
+                    text: "★ VOTE"
+                    font: mono
+                    fontSize: 10
+                    bold: true
+                    color: btnFg
+                    background: pal.accent
+                    radius: 4 * corners
+                    padding: [7, 4]
+                    onTap: {
+                      if authorToken != null {
+                        systemVoteResult = post("https://owlchat.omch.workers.dev/systems/vote", {token: authorToken, branch: selectedSystem.branch, commit: selectedSystem.commit})
+                      } else {
+                        systemVoteResult = {ok: false, err: "Connect to chat first."}
+                      }
+                    }
+                  }
+                  Text { text: "Share"; font: mono; fontSize: 10; color: pal.fg; padding: [7, 4]; onTap: share(systemUrl) }
+                  Text {
+                    text: "Get widget"
+                    font: mono
+                    fontSize: 10
+                    color: pal.fg
+                    padding: [7, 4]
+                    onTap: { widgetDownloadBranch = systemBranch; confirmWidgetDownload = true }
+                  }
+                }
+              }
+              if systemVoteResult != null {
+                Text {
+                  text: systemVoteResult.ok ? "Vote saved." : "Vote failed: ${systemVoteResult.err ?? systemVoteResult.code}"
+                  font: mono
+                  fontSize: 9
+                  color: systemVoteResult.ok ? pal.ok : pal.bad
+                  maxLines: 2
+                }
+              }
+              if confirmWidgetDownload {
+                Text { text: "Download ${widgetDownloadBranch}.owl? You must import it in the launcher yourself."; font: mono; fontSize: 9; color: pal.warn; maxLines: 3 }
+                Row {
+                  gap: 5
+                  Text {
+                    text: "CONFIRM DOWNLOAD"
+                    font: mono
+                    fontSize: 9
+                    color: btnFg
+                    background: pal.accent
+                    radius: 4 * corners
+                    padding: [7, 4]
+                    onTap: {
+                      url("https://github.com/fserg37/owlchat/raw/refs/heads/${enc(widgetDownloadBranch)}/widget/owlchat.owl")
+                      confirmWidgetDownload = false
+                    }
+                  }
+                  Text { text: "Cancel"; font: mono; fontSize: 9; color: pal.muted; padding: [7, 4]; onTap: confirmWidgetDownload = false }
+                }
+              }
+            }
           }
         }
       }

@@ -54,7 +54,7 @@ export default {
         {
           ok: true,
           service: "owlchat",
-          version: "1.2.7",
+          version: env.BUILD_BRANCH === "1.3.0" ? "1.3.0" : "1.2.7",
           branch: env.BUILD_BRANCH ?? "main",
           commit: env.BUILD_COMMIT ?? null,
           rooms: parseDefaultRooms(env.DEFAULT_ROOMS),
@@ -200,7 +200,7 @@ export default {
 
     if (url.pathname === "/" || url.pathname === "/index.html") {
       const rooms = parseDefaultRooms(env.DEFAULT_ROOMS);
-      return new Response(renderWebHtml(rooms), {
+      return new Response(renderWebHtml(rooms, env.BUILD_BRANCH ?? "1.2"), {
         status: 200,
         headers: {
           "Content-Type": "text/html; charset=utf-8",
