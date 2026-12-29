@@ -38,7 +38,10 @@ Set the matching Worker secret once:
 ```sh
 cd server
 npx wrangler secret put SYSTEMS_DEPLOY_TOKEN
+npx wrangler secret put GITHUB_API_TOKEN
 ```
+
+`GITHUB_API_TOKEN` is a fine-grained GitHub token with read-only access to this repository's contents. It prevents the public catalog from depending on GitHub's shared anonymous API rate limit. Keep it only as a Worker secret; the deploy workflows do not need it.
 
 Create a GitHub Actions environment named `preview-deploy`, add the two Cloudflare secrets to it, and require a maintainer's approval before jobs using that environment run. The PR build job has no deployment secrets; only the separate artifact-upload job can deploy the already-built, isolated preview.
 
@@ -48,4 +51,4 @@ The checked-in workflows are:
 - `weekly-promotion.yml`: evaluates the prior UTC week and promotes a qualified winner.
 - `pr-preview.yml`: builds an untrusted PR without credentials, deploys only after the preview label and environment approval, then cleans up when the PR closes.
 
-Until the Cloudflare secrets and Worker secret are configured, GitHub Actions deliberately skips deployment and reports which settings are missing. Manual local Wrangler deploys continue to use the developer's existing login.
+Until the Cloudflare and promotion secrets are configured, GitHub Actions deliberately skips deployment and reports which settings are missing. Until `GITHUB_API_TOKEN` is set on production, GitHub may rate-limit branch discovery and the systems API will return an explicit catalog error. Manual local Wrangler deploys continue to use the developer's existing login.

@@ -12,7 +12,7 @@
 - **Community promotion:** previous completed UTC week; one ballot per author token and week; at least 20 unique IDs and strictly more than 50% for the same branch commit
 - **Installed OWL widget:** `/root/.config/omalauncher/widgets/owlchat.owl` (synced with `widget/owlchat.owl`, v1.3.0; version menu supports compiled endpoints `1.2` and `1.3.0`)
 - **Server deploy:** `cd /root/owlchat/server && npm run typecheck && npm test && npx wrangler deploy`
-- **GitHub deployment secrets still needed:** `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, and `SYSTEMS_DEPLOY_TOKEN`; set `SYSTEMS_DEPLOY_TOKEN` on the Worker too. The `preview-deploy` environment should require maintainer approval.
+- **GitHub deployment secrets still needed:** `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, and `SYSTEMS_DEPLOY_TOKEN`; set `SYSTEMS_DEPLOY_TOKEN` and read-only `GITHUB_API_TOKEN` on production Worker. The `preview-deploy` environment should require maintainer approval.
 - **Enable admin `/auth`, `/topic`, `/kick`, `/mute`:**
   ```bash
   cd /root/owlchat/server

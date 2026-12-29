@@ -13,6 +13,7 @@ export interface Env {
   ALLOWED_ORIGINS?: string;
   ADMIN_TOKEN?: string;
   SYSTEMS_DEPLOY_TOKEN?: string;
+  GITHUB_API_TOKEN?: string;
   GITHUB_REPOSITORY?: string;
   WORKERS_SUBDOMAIN?: string;
   PRODUCTION_URL?: string;
