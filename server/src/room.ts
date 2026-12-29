@@ -12,6 +12,7 @@ import {
   normalizeLang,
   parseDefaultRooms,
   parseSlashCommand,
+  parseWhisper,
   randomToken,
   sanitizeClientId,
   sanitizeHttpsUrl,
@@ -36,6 +37,7 @@ interface SocketAttachment {
   authorId: string;
   resumeToken: string;
   lang: string;
+  translatePrivate?: boolean;
   isAdmin: boolean;
   joinedAt: number;
   rate: RateState;
@@ -119,13 +121,27 @@ export class ChatRoom extends DurableObject<Env> {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS images (
+        id TEXT PRIMARY KEY,
+        mime TEXT NOT NULL,
+        bytes BLOB NOT NULL,
+        time INTEGER NOT NULL
+      );
     `);
 
     // Safe migration for rooms created with v1.0 schema.
-    try {
-      sql.exec("ALTER TABLE messages ADD COLUMN image_url TEXT");
-    } catch {
-      // column already exists
+    for (const stmt of [
+      "ALTER TABLE messages ADD COLUMN image_url TEXT",
+      "ALTER TABLE messages ADD COLUMN private_to TEXT",
+      "ALTER TABLE messages ADD COLUMN private_to_nick TEXT",
+      "ALTER TABLE images ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE images ADD COLUMN access_key TEXT",
+    ]) {
+      try {
+        sql.exec(stmt);
+      } catch {
+        // column already exists
+      }
     }
 
     const row = sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'session_id'").toArray()[0];
@@ -263,15 +279,66 @@ export class ChatRoom extends DurableObject<Env> {
     }
   }
 
+  private async translatePrivateMessageForParticipants(
+    messageId: number,
+    text: string,
+    authorId: string | null,
+    privateTo: string | null,
+  ): Promise<void> {
+    if (!privateTo || !text.trim()) return;
+    const langs = new Set<string>();
+    for (const ws of this.getActiveSockets()) {
+      const att = this.getAttachment(ws);
+      if (
+        att &&
+        att.lang &&
+        att.translatePrivate === true &&
+        (att.authorId === authorId || att.authorId === privateTo)
+      ) {
+        langs.add(att.lang);
+      }
+    }
+    for (const lang of langs) {
+      // Never cache private message translations in the shared SQLite translations table.
+      const res = await translateText(this.env, text, lang);
+      if (!res || res.translated.trim() === text.trim()) continue;
+      for (const ws of this.getActiveSockets()) {
+        const att = this.getAttachment(ws);
+        if (
+          att &&
+          att.lang === lang &&
+          att.translatePrivate === true &&
+          (att.authorId === authorId || att.authorId === privateTo)
+        ) {
+          this.sendJson(ws, { type: "translation", id: messageId, lang, source: res.source, text: res.translated });
+        }
+      }
+    }
+  }
+
   private async translateRecentHistoryForSocket(ws: WebSocket, lang: string): Promise<void> {
-    const rows = this.fetchHistory(20).filter((r) => r.deleted === 0 && (r.kind === "message" || r.kind === "action"));
+    const att = this.getAttachment(ws);
+    if (!att) return;
+    const allowPrivate = att.translatePrivate === true;
+    const rows = this.fetchHistory(20, undefined, att.authorId).filter(
+      (r) => r.deleted === 0 && (allowPrivate || !r.private_to) && (r.kind === "message" || r.kind === "action"),
+    );
     for (const r of rows) {
-      await this.translateAndSendForSocket(ws, r.id, r.text, lang);
+      if (r.private_to) {
+        // Translate private messages directly without touching the shared cache.
+        const res = await translateText(this.env, r.text, lang);
+        if (res && res.translated.trim() !== r.text.trim()) {
+          this.sendJson(ws, { type: "translation", id: r.id, lang, source: res.source, text: res.translated });
+        }
+      } else {
+        await this.translateAndSendForSocket(ws, r.id, r.text, lang);
+      }
     }
   }
 
   private rowToEvent(row: StoredMessageRow, viewerAuthorId: string, reactions?: Record<string, string[]>): ChatEvent {
     const deleted = row.deleted === 1;
+    const isPrivate = Boolean(row.private_to);
     return {
       type: "event",
       id: row.id,
@@ -286,24 +353,33 @@ export class ChatRoom extends DurableObject<Env> {
       replyPreview: row.reply_preview,
       editedAt: row.edited_at,
       deleted,
+      private: isPrivate || undefined,
+      privateToNick: isPrivate ? row.private_to_nick ?? null : undefined,
       reactions: reactions ?? {},
       mine: Boolean(row.author_id && viewerAuthorId && row.author_id === viewerAuthorId),
     };
   }
 
-  private fetchHistory(limit = HISTORY_DEFAULT_LIMIT, beforeId?: number): StoredMessageRow[] {
+  private fetchHistory(limit = HISTORY_DEFAULT_LIMIT, beforeId?: number, viewerAuthorId = ""): StoredMessageRow[] {
     const capped = Math.max(1, Math.min(HISTORY_MAX_LIMIT, limit));
     const rows =
       beforeId && beforeId > 0
         ? this.ctx.storage.sql
             .exec<StoredMessageRow>(
-              "SELECT * FROM messages WHERE id < ? ORDER BY id DESC LIMIT ?",
+              "SELECT * FROM messages WHERE id < ? AND (private_to IS NULL OR author_id = ? OR private_to = ?) ORDER BY id DESC LIMIT ?",
               beforeId,
+              viewerAuthorId,
+              viewerAuthorId,
               capped,
             )
             .toArray()
         : this.ctx.storage.sql
-            .exec<StoredMessageRow>("SELECT * FROM messages ORDER BY id DESC LIMIT ?", capped)
+            .exec<StoredMessageRow>(
+              "SELECT * FROM messages WHERE (private_to IS NULL OR author_id = ? OR private_to = ?) ORDER BY id DESC LIMIT ?",
+              viewerAuthorId,
+              viewerAuthorId,
+              capped,
+            )
             .toArray();
     return rows.reverse();
   }
@@ -343,12 +419,31 @@ export class ChatRoom extends DurableObject<Env> {
     return [...new Set(typing)];
   }
 
-  private isNickTaken(nick: string, excludeSocketId?: string): boolean {
+  private findNickHolder(nick: string, excludeSocketId?: string): { ws: WebSocket; att: SocketAttachment } | null {
     const target = nick.toLowerCase();
     for (const ws of this.getActiveSockets()) {
       const att = this.getAttachment(ws);
       if (!att || att.socketId === excludeSocketId) continue;
-      if (att.nick.toLowerCase() === target) return true;
+      if (att.nick.toLowerCase() === target) return { ws, att };
+    }
+    return null;
+  }
+
+  private isNickTaken(nick: string, excludeSocketId?: string): boolean {
+    return this.findNickHolder(nick, excludeSocketId) !== null;
+  }
+
+  private reclaimNickIfSameAuthor(nick: string, att: SocketAttachment): boolean {
+    const holder = this.findNickHolder(nick, att.socketId);
+    if (!holder) return true;
+    if (holder.att.authorId && att.authorId && holder.att.authorId === att.authorId) {
+      // Evict stale duplicate connection from the same user (prevents ghost nicks after reconnect).
+      try {
+        holder.ws.close(4001, "Replaced by newer connection");
+      } catch {
+        // ignore
+      }
+      return true;
     }
     return false;
   }
@@ -368,6 +463,24 @@ export class ChatRoom extends DurableObject<Env> {
         ws.send(raw);
       } catch {
         // ignore closed sockets
+      }
+    }
+  }
+
+  private broadcastToParticipants(authorId: string | null, privateTo: string | null, payload: unknown): void {
+    if (!privateTo) {
+      this.broadcastJson(payload);
+      return;
+    }
+    const raw = JSON.stringify(payload);
+    for (const ws of this.getActiveSockets()) {
+      const a = this.getAttachment(ws);
+      if (a && (a.authorId === authorId || a.authorId === privateTo)) {
+        try {
+          ws.send(raw);
+        } catch {
+          // ignore closed sockets
+        }
       }
     }
   }
@@ -406,13 +519,15 @@ export class ChatRoom extends DurableObject<Env> {
     replyTo?: number | null;
     replyNick?: string | null;
     replyPreview?: string | null;
+    privateTo?: string | null;
+    privateToNick?: string | null;
     clientId?: string;
     senderSocketId?: string;
   }): ChatEvent {
     const now = Date.now();
     this.ctx.storage.sql.exec(
-      `INSERT INTO messages (room, kind, nick, author_id, text, image_url, reply_to, reply_nick, reply_preview, edited_at, deleted, time)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?)`,
+      `INSERT INTO messages (room, kind, nick, author_id, text, image_url, reply_to, reply_nick, reply_preview, private_to, private_to_nick, edited_at, deleted, time)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?)`,
       opts.room,
       opts.kind,
       opts.nick,
@@ -422,14 +537,20 @@ export class ChatRoom extends DurableObject<Env> {
       opts.replyTo ?? null,
       opts.replyNick ?? null,
       opts.replyPreview ?? null,
+      opts.privateTo ?? null,
+      opts.privateToNick ?? null,
       now,
     );
     const row = this.ctx.storage.sql
       .exec<StoredMessageRow>("SELECT * FROM messages WHERE id = last_insert_rowid()")
       .toArray()[0];
 
+    const isPrivate = Boolean(opts.privateTo);
     for (const ws of this.getActiveSockets()) {
       const att = this.getAttachment(ws);
+      if (isPrivate && (!att || (att.authorId !== opts.authorId && att.authorId !== opts.privateTo))) {
+        continue;
+      }
       const event = this.rowToEvent(row, att?.authorId ?? "", {});
       if (att && opts.senderSocketId && att.socketId === opts.senderSocketId && opts.clientId) {
         event.clientId = opts.clientId;
@@ -438,7 +559,11 @@ export class ChatRoom extends DurableObject<Env> {
     }
 
     if (row.kind === "message" || row.kind === "action") {
-      this.ctx.waitUntil(this.translateMessageForActiveLangs(row.id, row.text));
+      if (isPrivate) {
+        this.ctx.waitUntil(this.translatePrivateMessageForParticipants(row.id, row.text, opts.authorId, opts.privateTo ?? null));
+      } else {
+        this.ctx.waitUntil(this.translateMessageForActiveLangs(row.id, row.text));
+      }
     }
 
     return this.rowToEvent(row, opts.authorId ?? "", {});
@@ -454,6 +579,78 @@ export class ChatRoom extends DurableObject<Env> {
     this.ensureSchema();
     const url = new URL(request.url);
     const room = this.getRoomNameFromSocketsOrMeta(url.searchParams.get("room") ?? "general");
+
+    if (url.pathname === "/upload" && request.method === "POST") {
+      let body: { dataBase64?: string; mime?: string; private?: boolean };
+      try {
+        body = (await request.json()) as { dataBase64?: string; mime?: string; private?: boolean };
+      } catch {
+        return Response.json({ ok: false, error: "invalid_json" }, { status: 400 });
+      }
+      const allowedMimes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+      const mime = typeof body.mime === "string" ? body.mime.toLowerCase().trim() : "";
+      if (!allowedMimes.has(mime) || typeof body.dataBase64 !== "string" || !body.dataBase64) {
+        return Response.json({ ok: false, error: "invalid_image" }, { status: 400 });
+      }
+      if (body.dataBase64.length > 480_000) {
+        return Response.json({ ok: false, error: "too_large" }, { status: 413 });
+      }
+      let bytes: Uint8Array;
+      try {
+        const bin = atob(body.dataBase64);
+        bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      } catch {
+        return Response.json({ ok: false, error: "invalid_base64" }, { status: 400 });
+      }
+      if (bytes.byteLength > 350_000) {
+        return Response.json({ ok: false, error: "too_large" }, { status: 413 });
+      }
+      const id = randomToken(10);
+      const isPrivate = Boolean(body.private);
+      const accessKey = isPrivate ? randomToken(24) : null;
+      this.ctx.storage.sql.exec(
+        "INSERT INTO images (id, mime, bytes, time, is_private, access_key) VALUES (?, ?, ?, ?, ?, ?)",
+        id,
+        mime,
+        bytes.buffer,
+        Date.now(),
+        isPrivate ? 1 : 0,
+        accessKey,
+      );
+      // Keep last 100 images per room to stay well within DO storage limits.
+      this.ctx.storage.sql.exec(
+        "DELETE FROM images WHERE id NOT IN (SELECT id FROM images ORDER BY time DESC LIMIT 100)",
+      );
+      const ext = mime === "image/png" ? "png" : mime === "image/webp" ? "webp" : mime === "image/gif" ? "gif" : "jpg";
+      const imgUrl = `${url.origin}/img/${encodeURIComponent(room)}/${id}.${ext}${accessKey ? `?k=${accessKey}` : ""}`;
+      return Response.json({ ok: true, id, url: imgUrl, private: isPrivate });
+    }
+
+    if (url.pathname.startsWith("/img/") && request.method === "GET") {
+      const id = url.searchParams.get("id") ?? "";
+      const key = url.searchParams.get("k") ?? "";
+      const row = this.ctx.storage.sql
+        .exec<{ mime: string; bytes: ArrayBuffer; is_private: number; access_key: string | null }>(
+          "SELECT mime, bytes, is_private, access_key FROM images WHERE id = ?",
+          id,
+        )
+        .toArray()[0];
+      if (!row) return new Response("Image not found", { status: 404 });
+      if (row.is_private === 1) {
+        if (!row.access_key || !key || !timingSafeEqual(key, row.access_key)) {
+          return new Response("Forbidden", { status: 403 });
+        }
+      }
+      return new Response(row.bytes, {
+        status: 200,
+        headers: {
+          "Content-Type": row.mime,
+          "Cache-Control": row.is_private === 1 ? "private, no-store" : "public, max-age=31536000, immutable",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    }
 
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("Expected WebSocket upgrade", { status: 426 });
@@ -474,6 +671,7 @@ export class ChatRoom extends DurableObject<Env> {
       authorId,
       resumeToken,
       lang: "",
+      translatePrivate: false,
       isAdmin: false,
       joinedAt: Date.now(),
       rate: { tokens: 5, lastRefill: Date.now() },
@@ -487,7 +685,7 @@ export class ChatRoom extends DurableObject<Env> {
     this.ctx.acceptWebSocket(server);
     this.setAttachment(server, att);
 
-    const rows = this.fetchHistory(HISTORY_DEFAULT_LIMIT);
+    const rows = this.fetchHistory(HISTORY_DEFAULT_LIMIT, undefined, authorId);
     const reactionsMap = this.getReactionsForMessages(rows.map((r) => r.id));
     const history = rows.map((r) => this.rowToEvent(r, authorId, reactionsMap.get(r.id)));
 
@@ -539,9 +737,11 @@ export class ChatRoom extends DurableObject<Env> {
 
       case "set_lang": {
         const lang = normalizeLang(packet.lang);
+        const translatePrivate = Boolean(packet.translatePrivate);
         att.lang = lang;
+        att.translatePrivate = translatePrivate;
         this.setAttachment(ws, att);
-        this.sendJson(ws, { type: "lang_set", lang });
+        this.sendJson(ws, { type: "lang_set", lang, translatePrivate });
         if (lang) {
           this.ctx.waitUntil(this.translateRecentHistoryForSocket(ws, lang));
         }
@@ -555,7 +755,7 @@ export class ChatRoom extends DurableObject<Env> {
         att.restoredAuth = true;
         att.authorId = await sha256Hex(packet.token);
         this.setAttachment(ws, att);
-        const rows = this.fetchHistory(HISTORY_DEFAULT_LIMIT);
+        const rows = this.fetchHistory(HISTORY_DEFAULT_LIMIT, undefined, att.authorId);
         const reactionsMap = this.getReactionsForMessages(rows.map((r) => r.id));
         this.sendJson(ws, {
           type: "history_page",
@@ -570,27 +770,19 @@ export class ChatRoom extends DurableObject<Env> {
       case "restore_nick": {
         if (typeof packet.nick !== "string") return;
         const check = validateNick(packet.nick);
-        if (check.ok) {
-          if (this.isNickTaken(check.nick, att.socketId)) {
-            for (const other of this.getActiveSockets()) {
-              if (other === ws) continue;
-              const o = this.getAttachment(other);
-              if (o && o.nick.toLowerCase() === check.nick.toLowerCase() && o.authorId === att.authorId) {
-                try { other.close(1000, "nick reclaimed"); } catch {}
-              }
-            }
-          }
-          if (!this.isNickTaken(check.nick, att.socketId)) {
-            const changed = att.nick !== check.nick;
-            att.nick = check.nick;
-            att.restoredNick = true;
-            this.setAttachment(ws, att);
-            this.sendJson(ws, { type: "nick", nick: att.nick });
-            if (changed) this.broadcastPresence();
-            return;
-          }
+        if (check.ok && this.reclaimNickIfSameAuthor(check.nick, att)) {
+          const changed = att.nick !== check.nick;
+          att.nick = check.nick;
+          att.restoredNick = true;
+          this.setAttachment(ws, att);
+          this.sendJson(ws, { type: "nick", nick: att.nick });
+          if (changed) this.broadcastPresence();
+          return;
         }
         this.setAttachment(ws, att);
+        if (check.ok && !att.restoredNick) {
+          this.sendNotice(ws, `Could not restore nickname "${check.nick}" (already used by another user).`);
+        }
         return;
       }
 
@@ -625,11 +817,16 @@ export class ChatRoom extends DurableObject<Env> {
         const beforeId = Number(packet.beforeId);
         const limit = Number(packet.limit ?? HISTORY_DEFAULT_LIMIT);
         if (!Number.isFinite(beforeId) || beforeId <= 0) return;
-        const rows = this.fetchHistory(limit, beforeId);
+        const rows = this.fetchHistory(limit, beforeId, att.authorId);
         const reactionsMap = this.getReactionsForMessages(rows.map((r) => r.id));
         const oldestReturned = rows[0]?.id ?? beforeId;
         const hasMoreRow = this.ctx.storage.sql
-          .exec<{ cnt: number }>("SELECT COUNT(1) AS cnt FROM messages WHERE id < ?", oldestReturned)
+          .exec<{ cnt: number }>(
+            "SELECT COUNT(1) AS cnt FROM messages WHERE id < ? AND (private_to IS NULL OR author_id = ? OR private_to = ?)",
+            oldestReturned,
+            att.authorId,
+            att.authorId,
+          )
           .toArray()[0];
         this.sendJson(ws, {
           type: "history_page",
@@ -645,9 +842,13 @@ export class ChatRoom extends DurableObject<Env> {
         const emoji = validateEmoji(packet.emoji);
         if (!Number.isInteger(messageId) || messageId <= 0 || !emoji) return;
         const msg = this.ctx.storage.sql
-          .exec<{ id: number; deleted: number }>("SELECT id, deleted FROM messages WHERE id = ?", messageId)
+          .exec<{ id: number; deleted: number; author_id: string | null; private_to: string | null }>(
+            "SELECT id, deleted, author_id, private_to FROM messages WHERE id = ?",
+            messageId,
+          )
           .toArray()[0];
         if (!msg || msg.deleted === 1) return;
+        if (msg.private_to && msg.author_id !== att.authorId && msg.private_to !== att.authorId) return;
 
         const existing = this.ctx.storage.sql
           .exec<{ ok: number }>(
@@ -673,7 +874,7 @@ export class ChatRoom extends DurableObject<Env> {
             att.nick,
           );
         }
-        this.broadcastJson({
+        this.broadcastToParticipants(msg.author_id, msg.private_to, {
           type: "reaction",
           messageId,
           reactions: this.getMessageReactions(messageId),
@@ -690,8 +891,8 @@ export class ChatRoom extends DurableObject<Env> {
           return;
         }
         const row = this.ctx.storage.sql
-          .exec<{ id: number; author_id: string | null; deleted: number }>(
-            "SELECT id, author_id, deleted FROM messages WHERE id = ?",
+          .exec<{ id: number; author_id: string | null; private_to: string | null; deleted: number }>(
+            "SELECT id, author_id, private_to, deleted FROM messages WHERE id = ?",
             messageId,
           )
           .toArray()[0];
@@ -706,8 +907,12 @@ export class ChatRoom extends DurableObject<Env> {
         const editedAt = Date.now();
         this.ctx.storage.sql.exec("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?", check.text, editedAt, messageId);
         this.ctx.storage.sql.exec("DELETE FROM translations WHERE message_id = ?", messageId);
-        this.broadcastJson({ type: "message_updated", id: messageId, text: check.text, editedAt });
-        this.ctx.waitUntil(this.translateMessageForActiveLangs(messageId, check.text));
+        this.broadcastToParticipants(row.author_id, row.private_to, { type: "message_updated", id: messageId, text: check.text, editedAt });
+        if (row.private_to) {
+          this.ctx.waitUntil(this.translatePrivateMessageForParticipants(messageId, check.text, row.author_id, row.private_to));
+        } else {
+          this.ctx.waitUntil(this.translateMessageForActiveLangs(messageId, check.text));
+        }
         return;
       }
 
@@ -715,25 +920,31 @@ export class ChatRoom extends DurableObject<Env> {
         const messageId = Number(packet.messageId);
         if (!Number.isInteger(messageId) || messageId <= 0) return;
         const row = this.ctx.storage.sql
-          .exec<{ id: number; author_id: string | null; deleted: number }>(
-            "SELECT id, author_id, deleted FROM messages WHERE id = ?",
+          .exec<{ id: number; author_id: string | null; private_to: string | null; image_url: string | null; deleted: number }>(
+            "SELECT id, author_id, private_to, image_url, deleted FROM messages WHERE id = ?",
             messageId,
           )
           .toArray()[0];
         if (!row || row.deleted === 1) return;
-        if (row.author_id !== att.authorId && !att.isAdmin) {
+        if (row.author_id !== att.authorId && (row.private_to || !att.isAdmin)) {
           this.sendNotice(ws, "You can only delete your own messages.");
           return;
         }
         this.ctx.storage.sql.exec("UPDATE messages SET deleted = 1, text = '[deleted]', image_url = NULL WHERE id = ?", messageId);
         this.ctx.storage.sql.exec("DELETE FROM reactions WHERE message_id = ?", messageId);
         this.ctx.storage.sql.exec("DELETE FROM translations WHERE message_id = ?", messageId);
-        this.broadcastJson({ type: "message_deleted", id: messageId });
+        if (row.private_to && row.image_url) {
+          const idMatch = row.image_url.match(/\/img\/[^/]+\/([a-f0-9]{12,32})/i);
+          if (idMatch) {
+            this.ctx.storage.sql.exec("DELETE FROM images WHERE id = ? AND is_private = 1", idMatch[1].toLowerCase());
+          }
+        }
+        this.broadcastToParticipants(row.author_id, row.private_to, { type: "message_deleted", id: messageId });
         return;
       }
 
       case "report": {
-        await this.reportMessage(ws, Number(packet.messageId), packet.reason);
+        await this.reportMessage(ws, room, Number(packet.messageId), packet.reason);
         return;
       }
 
@@ -744,20 +955,55 @@ export class ChatRoom extends DurableObject<Env> {
         const trimmed = packet.text.trim();
         const command = parseSlashCommand(trimmed);
 
-        if (command && command.cmd !== "me") {
+        let privateNickReq = typeof packet.privateTo === "string" && packet.privateTo.trim()
+          ? packet.privateTo.trim().replace(/^@+/, "")
+          : "";
+        let rawText = packet.text;
+        let isAction = false;
+
+        if (command && (command.cmd === "w" || command.cmd === "pm")) {
+          const m = command.arg.match(/^@?([^\s\p{Cc}\p{Cf}]+)(?:\s+([\s\S]*))?$/u);
+          if (!m) {
+            if (clientId) this.sendJson(ws, { type: "ack", clientId, status: "rejected", reason: "usage" });
+            else this.sendNotice(ws, "Usage: /w <nick> <message>");
+            return;
+          }
+          privateNickReq = m[1].trim();
+          rawText = (m[2] ?? "").trim();
+        } else if (command && command.cmd !== "me") {
           await this.handleCommand(ws, att, room, command.cmd, command.arg);
           return;
+        } else if (!command) {
+          const whisper = parseWhisper(trimmed);
+          if (whisper) {
+            privateNickReq = whisper.target;
+            rawText = whisper.body;
+          }
+        } else {
+          isAction = command.cmd === "me";
+          rawText = command.arg;
         }
 
-        const isAction = command?.cmd === "me";
-        const bodyRaw = isAction ? command.arg : packet.text;
-        const check = sanitizeText(bodyRaw, this.maxMessageLength);
+        const check = sanitizeText(rawText, this.maxMessageLength);
         const imageUrl = explicitImageUrl ?? (check.ok ? extractFirstImageUrl(check.text) : null);
 
         if (!check.ok && !imageUrl) {
           if (clientId) this.sendJson(ws, { type: "ack", clientId, status: "rejected", reason: check.reason });
           else this.sendNotice(ws, isAction ? "Usage: /me <action>" : "Message cannot be empty.");
           return;
+        }
+
+        let privateTo: string | null = null;
+        let privateToNick: string | null = null;
+        if (privateNickReq) {
+          const holder = this.findNickHolder(privateNickReq);
+          if (!holder) {
+            if (clientId) this.sendJson(ws, { type: "ack", clientId, status: "rejected", reason: "user_offline" });
+            else this.sendNotice(ws, `Private message failed: @${privateNickReq} is not online.`);
+            return;
+          }
+          privateTo = holder.att.authorId;
+          privateToNick = holder.att.nick;
         }
 
         const mute = this.getMuteUntil(att.resumeToken);
@@ -784,12 +1030,16 @@ export class ChatRoom extends DurableObject<Env> {
           const rId = Number(packet.replyTo);
           if (Number.isInteger(rId) && rId > 0) {
             const target = this.ctx.storage.sql
-              .exec<{ id: number; nick: string; text: string; deleted: number }>(
-                "SELECT id, nick, text, deleted FROM messages WHERE id = ?",
+              .exec<{ id: number; nick: string; text: string; author_id: string | null; private_to: string | null; deleted: number }>(
+                "SELECT id, nick, text, author_id, private_to, deleted FROM messages WHERE id = ?",
                 rId,
               )
               .toArray()[0];
-            if (target && target.deleted === 0) {
+            if (
+              target &&
+              target.deleted === 0 &&
+              (!target.private_to || target.author_id === att.authorId || target.private_to === att.authorId)
+            ) {
               replyTo = target.id;
               replyNick = target.nick;
               replyPreview = makePreview(target.text, 70);
@@ -808,6 +1058,8 @@ export class ChatRoom extends DurableObject<Env> {
           replyTo,
           replyNick,
           replyPreview,
+          privateTo,
+          privateToNick,
           clientId,
           senderSocketId: att.socketId,
         });
@@ -822,7 +1074,7 @@ export class ChatRoom extends DurableObject<Env> {
     }
   }
 
-  private async reportMessage(ws: WebSocket, messageId: number, reasonRaw?: string): Promise<void> {
+  private async reportMessage(ws: WebSocket, room: string, messageId: number, reasonRaw?: string): Promise<void> {
     const att = this.getAttachment(ws);
     if (!att) return;
     if (!Number.isInteger(messageId) || messageId <= 0) {
@@ -834,7 +1086,7 @@ export class ChatRoom extends DurableObject<Env> {
     const row = this.ctx.storage.sql
       .exec<StoredMessageRow>("SELECT * FROM messages WHERE id = ?", messageId)
       .toArray()[0];
-    if (!row) {
+    if (!row || (row.private_to && row.author_id !== att.authorId && row.private_to !== att.authorId)) {
       this.sendNotice(ws, "Message not found.");
       return;
     }
@@ -849,7 +1101,7 @@ export class ChatRoom extends DurableObject<Env> {
     this.ctx.storage.sql.exec(
       "INSERT INTO reports (message_id, room, reporter_hash, author_hash, nick, text, reason, time) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       messageId,
-      this.roomName,
+      room,
       reporterHash,
       row.author_id,
       row.nick,
@@ -878,18 +1130,7 @@ export class ChatRoom extends DurableObject<Env> {
           this.sendNotice(ws, `You are already ${att.nick}.`);
           return;
         }
-        if (this.isNickTaken(check.nick, att.socketId)) {
-          // Reclaim from same-author stale socket (after restore_auth) or stale socket with same nick.
-          for (const other of this.getActiveSockets()) {
-            if (other === ws) continue;
-            const o = this.getAttachment(other);
-            if (!o || o.nick.toLowerCase() !== check.nick.toLowerCase()) continue;
-            if (o.authorId === att.authorId || !att.restoredAuth) {
-              try { other.close(1000, "nick reclaimed"); } catch {}
-            }
-          }
-        }
-        if (this.isNickTaken(check.nick, att.socketId)) {
+        if (!this.reclaimNickIfSameAuthor(check.nick, att)) {
           this.sendNotice(ws, `Nickname "${check.nick}" is already in use in #${room}.`);
           return;
         }
@@ -990,15 +1231,20 @@ export class ChatRoom extends DurableObject<Env> {
       }
 
       case "auth": {
-        const expected = this.env.ADMIN_TOKEN;
+        const expected = this.env.ADMIN_TOKEN?.trim();
         if (!expected) {
-          this.sendNotice(ws, "Admin mode is not configured on this server.");
+          this.sendNotice(ws, "Admin mode is not configured. Run: npx wrangler secret put ADMIN_TOKEN");
+          return;
+        }
+        if (!arg) {
+          this.sendNotice(ws, "Usage: /auth <admin-token>");
           return;
         }
         if (timingSafeEqual(arg, expected)) {
           att.isAdmin = true;
           this.setAttachment(ws, att);
-          this.sendNotice(ws, "Admin privileges enabled for this connection.");
+          this.sendJson(ws, { type: "admin", isAdmin: true });
+          this.sendNotice(ws, "Admin privileges enabled. You can now use /topic, /kick, /mute.");
         } else {
           this.sendNotice(ws, "Invalid admin token.");
         }

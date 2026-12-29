@@ -48,7 +48,7 @@ export default {
         {
           ok: true,
           service: "owlchat",
-          version: "1.1.0",
+          version: "1.2.7",
           rooms: parseDefaultRooms(env.DEFAULT_ROOMS),
           languages: SUPPORTED_LANGS.length,
           aiBound: Boolean(env.AI),
@@ -89,6 +89,63 @@ export default {
         { ok: true, ...res },
         { headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" } },
       );
+    }
+
+    if (url.pathname === "/upload") {
+      if (request.method === "OPTIONS") {
+        return new Response(null, {
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type",
+          },
+        });
+      }
+      if (request.method !== "POST") {
+        return Response.json({ ok: false, error: "method_not_allowed" }, { status: 405 });
+      }
+      let body: { room?: string; dataBase64?: string; mime?: string; private?: boolean };
+      try {
+        body = (await request.json()) as { room?: string; dataBase64?: string; mime?: string; private?: boolean };
+      } catch {
+        return Response.json({ ok: false, error: "invalid_json" }, { status: 400 });
+      }
+      const room = sanitizeRoom(body.room);
+      const stub = env.CHAT_ROOMS.get(env.CHAT_ROOMS.idFromName(room));
+      const doUrl = new URL(`/upload?room=${encodeURIComponent(room)}`, request.url);
+      const resp = await stub.fetch(
+        new Request(doUrl.toString(), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dataBase64: body.dataBase64, mime: body.mime, private: Boolean(body.private) }),
+        }),
+      );
+      const out = await resp.text();
+      return new Response(out, {
+        status: resp.status,
+        headers: {
+          "Content-Type": "application/json",
+          "Access-Control-Allow-Origin": "*",
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
+    if (url.pathname.startsWith("/img/") && request.method === "GET") {
+      const parts = url.pathname.slice(5).split("/");
+      const room = sanitizeRoom(decodeURIComponent(parts[0] ?? "general"));
+      const rawId = parts[1] ?? "";
+      const m = rawId.match(/^([a-f0-9]{12,32})(?:\.(?:jpg|jpeg|png|webp|gif))?$/i);
+      if (!m) {
+        return new Response("Invalid image id", { status: 400 });
+      }
+      const id = m[1].toLowerCase();
+      const key = url.searchParams.get("k") ?? "";
+      const stub = env.CHAT_ROOMS.get(env.CHAT_ROOMS.idFromName(room));
+      const doUrl = new URL(`/img/?room=${encodeURIComponent(room)}&id=${encodeURIComponent(id)}`, request.url);
+      if (key) doUrl.searchParams.set("k", key);
+      return stub.fetch(new Request(doUrl.toString(), { method: "GET" }));
     }
 
     if (url.pathname === "/ws") {

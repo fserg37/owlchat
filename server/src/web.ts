@@ -83,6 +83,11 @@ export function renderWebHtml(defaultRooms: string[]): string {
     .msg { display: flex; flex-direction: column; gap: 3px; padding: 4px 6px; border-radius: 4px; border-left: 2px solid transparent; }
     .msg:hover { background: var(--accent-soft); }
     .msg.mention { background: var(--accent-soft); border-left-color: var(--accent); }
+    .msg.private { background: rgba(227, 179, 65, 0.12); border: 1px solid rgba(227, 179, 65, 0.45); border-left: 3px solid var(--yellow); }
+    .priv-badge { font-size: 10px; font-weight: 700; color: var(--yellow); background: rgba(227, 179, 65, 0.16); padding: 0 5px; border-radius: 3px; }
+    .sub-bar label.priv-chk { display: inline-flex; align-items: center; gap: 4px; color: var(--yellow); font-size: 11px; cursor: pointer; white-space: nowrap; }
+    #users li { display: flex; align-items: center; justify-content: space-between; gap: 4px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #users li .u-priv { background: none; border: 1px solid var(--border); color: var(--yellow); border-radius: 3px; padding: 0 4px; font-size: 10px; cursor: pointer; flex: 0 0 auto; }
     .msg.pending { opacity: .6; }
     .msg.system { color: var(--yellow); font-size: 12px; }
     .msg.notice { color: var(--cyan); font-size: 12px; }
@@ -116,6 +121,10 @@ export function renderWebHtml(defaultRooms: string[]): string {
     .sub-bar { display: none; align-items: center; gap: 8px; font-size: 12px; color: var(--accent); background: var(--accent-soft); padding: 4px 8px; border-radius: 3px; }
     .sub-bar input { flex: 1; background: var(--panel); color: var(--fg); border: 1px solid var(--border); padding: 4px 7px; font: inherit; font-size: 12px; }
     .sub-bar button { background: none; border: none; color: var(--red); cursor: pointer; font: inherit; margin-left: auto; }
+    .cmd-menu { display: none; flex-wrap: wrap; gap: 4px; padding: 5px 6px; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; }
+    .cmd-item { background: var(--panel-2); color: var(--accent); border: 1px solid var(--border); padding: 3px 7px; font: inherit; font-size: 11.5px; cursor: pointer; border-radius: 3px; }
+    .cmd-item:hover { border-color: var(--accent); background: var(--accent-soft); }
+    .cmd-item span { color: var(--muted); font-size: 10.5px; }
     form { display: flex; gap: 6px; align-items: center; }
     #input { flex: 1; background: var(--panel); color: var(--fg); border: 1px solid var(--border); padding: 8px 10px; font: inherit; border-radius: 3px; }
     #input:focus, #room-input:focus { outline: none; border-color: var(--accent); }
@@ -140,6 +149,7 @@ export function renderWebHtml(defaultRooms: string[]): string {
       <button class="hdr-btn" id="nick-btn" type="button" title="Change nickname">@guest</button>
       <select class="hdr-select" id="lang-select" title="Auto-translate language"></select>
       <button class="hdr-btn" id="tr-toggle" type="button" title="Toggle auto-translation">🌐 OFF</button>
+      <label class="priv-chk" id="tr-priv-wrap" style="font-size:11px;display:inline-flex;align-items:center;gap:3px;color:var(--yellow);cursor:pointer;white-space:nowrap" title="Translate private messages (sends unencrypted text to Google Translate / Workers AI)"><input type="checkbox" id="tr-priv-chk"> 🔒 TR</label>
       <button class="hdr-btn" id="sound-btn" type="button" title="Mention sound">🔕</button>
       <button class="hdr-btn" id="theme-btn" type="button" title="Theme">◐ system</button>
       <button class="hdr-btn" id="users-toggle" type="button">👥 0</button>
@@ -170,8 +180,18 @@ export function renderWebHtml(defaultRooms: string[]): string {
     </div>
     <div id="typing"></div>
     <div class="composer-wrap">
-      <div class="sub-bar" id="reply-bar"><span id="reply-text"></span><button type="button" id="reply-cancel">✕</button></div>
-      <div class="sub-bar" id="img-bar"><span>🖼 HTTPS image:</span><input id="img-input" maxlength="512" placeholder="https://example.com/pic.png"><button type="button" id="img-cancel">✕</button></div>
+      <div class="sub-bar" id="reply-bar"><span id="reply-text"></span><label class="priv-chk" id="priv-wrap" style="display:none"><input type="checkbox" id="priv-chk"> 🔒 Private</label><button type="button" id="reply-cancel">✕</button></div>
+      <div class="sub-bar" id="img-bar">
+        <span>🖼</span>
+        <input id="img-input" maxlength="512" placeholder="https://… or upload">
+        <label class="priv-chk" title="Upload image privately"><input type="checkbox" id="img-priv-chk"> 🔒</label>
+        <button class="hdr-btn" id="file-btn" type="button" style="color:var(--fg);margin-left:0" title="Choose file">📁 File</button>
+        <button class="hdr-btn" id="cam-btn" type="button" style="color:var(--fg);margin-left:0" title="Take photo">📷 Camera</button>
+        <input id="file-input" type="file" accept="image/*" style="display:none">
+        <input id="cam-input" type="file" accept="image/*" capture="environment" style="display:none">
+        <button type="button" id="img-cancel">✕</button>
+      </div>
+      <div class="cmd-menu" id="cmd-menu"></div>
       <form id="composer" autocomplete="off">
         <button class="hdr-btn" id="img-btn" type="button" title="Attach image URL">🖼</button>
         <input id="input" maxlength="1000" placeholder="Message #general or /help">
@@ -214,6 +234,7 @@ export function renderWebHtml(defaultRooms: string[]): string {
       let targetLang = localStorage.getItem("owlchat-lang") || (navigator.language || "en").slice(0, 2);
       if (!LANGS.some(([c]) => c === targetLang)) targetLang = "en";
       let autoTranslate = localStorage.getItem("owlchat-autotr") === "1";
+      let translatePrivate = localStorage.getItem("owlchat-tr-priv") === "1";
       let soundOn = localStorage.getItem("owlchat-sound") === "1";
 
       let socket = null;
@@ -229,6 +250,7 @@ export function renderWebHtml(defaultRooms: string[]): string {
       let hasMore = false;
       let replyTarget = null;
       let editTarget = null;
+      let privateTarget = "";
       let attachedImg = "";
       let seq = 0;
       let typingStopTimer = null;
@@ -321,7 +343,7 @@ export function renderWebHtml(defaultRooms: string[]): string {
         roomFilter = "";
         $("room-input").value = "";
         history.replaceState(null, "", "?room=" + encodeURIComponent(room));
-        replyTarget = null; editTarget = null; unreadCount = 0;
+        replyTarget = null; editTarget = null; privateTarget = ""; unreadCount = 0;
         updateReplyBar();
         events = []; translations = {}; hasMore = false; latestId = 0;
         $("room-label").textContent = "#" + room;
@@ -334,14 +356,30 @@ export function renderWebHtml(defaultRooms: string[]): string {
 
       function updateReplyBar() {
         const bar = $("reply-bar");
+        const privWrap = $("priv-wrap");
+        const privChk = $("priv-chk");
         if (editTarget) {
           bar.style.display = "flex";
+          privWrap.style.display = "none";
           $("reply-text").textContent = \`Editing message #\${editTarget.id}\`;
-        } else if (replyTarget) {
+        } else if (replyTarget || privateTarget) {
           bar.style.display = "flex";
-          $("reply-text").textContent = \`Replying to \${replyTarget.nick}: \${replyTarget.text.slice(0, 60)}\`;
+          privWrap.style.display = "inline-flex";
+          const targetNick = privateTarget || replyTarget?.nick || "";
+          privChk.checked = Boolean(privateTarget);
+          if (privateTarget) {
+            $("reply-text").textContent = \`🔒 Private to @\${privateTarget}\` + (replyTarget ? \` (re: \${replyTarget.text.slice(0, 40)})\` : "");
+          } else {
+            $("reply-text").textContent = \`Replying to \${replyTarget.nick}: \${replyTarget.text.slice(0, 60)}\`;
+          }
+          if ($("img-priv-chk") && privateTarget) $("img-priv-chk").checked = true;
+          privChk.onchange = () => {
+            privateTarget = privChk.checked ? targetNick : "";
+            updateReplyBar();
+          };
         } else {
           bar.style.display = "none";
+          privWrap.style.display = "none";
         }
       }
 
@@ -370,7 +408,14 @@ export function renderWebHtml(defaultRooms: string[]): string {
           if (ev.id && ev.id <= cutoff) continue;
           const isMention = myNick && ev.kind === "message" && ev.nick !== myNick && (ev.text || "").toLowerCase().includes("@" + myNick.toLowerCase());
           const row = document.createElement("div");
-          row.className = "msg " + ev.kind + (ev.deleted ? " deleted" : "") + (ev.pending ? " pending" : "") + (isMention ? " mention" : "");
+          row.className = "msg " + ev.kind + (ev.deleted ? " deleted" : "") + (ev.pending ? " pending" : "") + (ev.private ? " private" : isMention ? " mention" : "");
+
+          if (ev.private && !ev.deleted) {
+            const pb = document.createElement("span");
+            pb.className = "priv-badge";
+            pb.textContent = \`🔒 PRIVATE \${ev.nick} → @\${ev.privateToNick || ""}\`;
+            row.append(pb);
+          }
 
           if (ev.replyTo && ev.replyNick) {
             const ref = document.createElement("div");
@@ -420,7 +465,10 @@ export function renderWebHtml(defaultRooms: string[]): string {
               b.type = "button"; b.className = "act"; b.textContent = label; b.onclick = fn;
               return b;
             };
-            actions.append(mk("↩", () => { editTarget = null; replyTarget = ev; updateReplyBar(); input.focus(); }));
+            actions.append(mk("↩", () => { editTarget = null; replyTarget = ev; privateTarget = ev.private ? (ev.mine ? (ev.privateToNick || ev.nick) : ev.nick) : ""; updateReplyBar(); input.focus(); }));
+            if (ev.nick && ev.nick !== myNick) {
+              actions.append(mk("🔒", () => { editTarget = null; replyTarget = ev; privateTarget = ev.nick; updateReplyBar(); input.focus(); }));
+            }
             actions.append(mk("👍", () => socket?.send(JSON.stringify({ type: "react", messageId: ev.id, emoji: "👍" }))));
             actions.append(mk("❤️", () => socket?.send(JSON.stringify({ type: "react", messageId: ev.id, emoji: "❤️" }))));
             actions.append(mk("copy", () => navigator.clipboard?.writeText(ev.text || "")));
@@ -487,8 +535,13 @@ export function renderWebHtml(defaultRooms: string[]): string {
       function syncLangToServer() {
         $("tr-toggle").textContent = autoTranslate ? \`🌐 \${targetLang.toUpperCase()}\` : "🌐 OFF";
         $("tr-toggle").classList.toggle("active", autoTranslate);
+        if ($("tr-priv-chk")) $("tr-priv-chk").checked = translatePrivate;
         if (socket && socket.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({ type: "set_lang", lang: autoTranslate ? targetLang : "" }));
+          socket.send(JSON.stringify({
+            type: "set_lang",
+            lang: autoTranslate ? targetLang : "",
+            translatePrivate: translatePrivate
+          }));
         }
       }
 
@@ -525,11 +578,11 @@ export function renderWebHtml(defaultRooms: string[]): string {
             renderUsers(pkt.users || []);
             renderMessages();
 
-            const savedNick = localStorage.getItem("owlchat-nick");
-            if (savedNick) ws.send(JSON.stringify({ type: "restore_nick", nick: savedNick }));
             const savedAuth = localStorage.getItem("owlchat-auth");
             if (savedAuth) ws.send(JSON.stringify({ type: "restore_auth", token: savedAuth }));
             else if (pkt.authorToken) localStorage.setItem("owlchat-auth", pkt.authorToken);
+            const savedNick = localStorage.getItem("owlchat-nick");
+            if (savedNick) ws.send(JSON.stringify({ type: "restore_nick", nick: savedNick }));
             const savedResume = localStorage.getItem("owlchat-resume");
             if (savedResume && savedResume !== pkt.resumeToken) {
               ws.send(JSON.stringify({ type: "resume_moderation", token: savedResume }));
@@ -605,6 +658,8 @@ export function renderWebHtml(defaultRooms: string[]): string {
             if (pingStart > 0) { addNotice(\`pong: \${Date.now() - pingStart} ms\`); pingStart = 0; }
           } else if (pkt.type === "clear") {
             clearLocal();
+          } else if (pkt.type === "admin") {
+            addNotice("Admin mode: " + (pkt.isAdmin ? "ON" : "OFF"));
           }
         };
 
@@ -624,9 +679,28 @@ export function renderWebHtml(defaultRooms: string[]): string {
         ul.replaceChildren();
         for (const u of users) {
           const li = document.createElement("li");
-          li.textContent = u === myNick ? \`● \${u} (you)\` : \`● \${u}\`;
-          li.style.color = nickColor(u);
-          li.onclick = () => { input.value = (input.value ? input.value + " " : "") + \`@\${u} \`; $("sidebar").classList.remove("open"); input.focus(); };
+          const nameSpan = document.createElement("span");
+          nameSpan.textContent = u === myNick ? \`● \${u} (you)\` : \`● \${u}\`;
+          nameSpan.style.color = nickColor(u);
+          nameSpan.style.flex = "1";
+          nameSpan.onclick = () => { input.value = (input.value ? input.value + " " : "") + \`@\${u} \`; $("sidebar").classList.remove("open"); input.focus(); };
+          li.append(nameSpan);
+          if (u !== myNick) {
+            const pm = document.createElement("button");
+            pm.type = "button";
+            pm.className = "u-priv";
+            pm.textContent = "🔒";
+            pm.title = "Private message to @" + u;
+            pm.onclick = e => {
+              e.stopPropagation();
+              editTarget = null; replyTarget = null; privateTarget = u;
+              if ($("img-priv-chk")) $("img-priv-chk").checked = true;
+              updateReplyBar();
+              $("sidebar").classList.remove("open");
+              input.focus();
+            };
+            li.append(pm);
+          }
           ul.append(li);
         }
       }
@@ -653,6 +727,20 @@ export function renderWebHtml(defaultRooms: string[]): string {
         syncLangToServer();
         renderMessages();
       };
+      if ($("tr-priv-chk")) {
+        $("tr-priv-chk").onchange = e => {
+          if (e.target.checked) {
+            const ok = confirm("Private messages are private only inside this chat (not end-to-end encrypted). Auto-translate sends unencrypted original and translated text to Google Translate / Workers AI. Enable translation for private messages?");
+            if (!ok) { e.target.checked = false; return; }
+          }
+          translatePrivate = Boolean(e.target.checked);
+          localStorage.setItem("owlchat-tr-priv", translatePrivate ? "1" : "0");
+          translations = {};
+          syncLangToServer();
+          if (translatePrivate) addNotice("Private auto-translate ON (text sent to Google Translate / Workers AI).");
+          renderMessages();
+        };
+      }
       $("theme-btn").onclick = () => {
         themeMode = THEMES[(THEMES.indexOf(themeMode) + 1) % THEMES.length];
         localStorage.setItem("owlchat-theme", themeMode);
@@ -700,11 +788,111 @@ export function renderWebHtml(defaultRooms: string[]): string {
         if (!open) $("img-input").focus();
       };
       $("img-cancel").onclick = () => { attachedImg = ""; $("img-input").value = ""; $("img-bar").style.display = "none"; };
-      $("reply-cancel").onclick = () => { replyTarget = null; editTarget = null; updateReplyBar(); };
+      $("reply-cancel").onclick = () => { replyTarget = null; editTarget = null; privateTarget = ""; updateReplyBar(); };
       $("clear-btn").onclick = clearLocal;
+
+      const COMMANDS = [
+        ["/help", "commands", true],
+        ["/nick", "<name>", false],
+        ["/me", "<action>", false],
+        ["/join", "<room>", false],
+        ["/w", "<nick> <msg>", false],
+        ["/lang", "<code>", false],
+        ["/users", "online", true],
+        ["/rooms", "list", true],
+        ["/topic", "[text]", false],
+        ["/auth", "<token>", false],
+        ["/ping", "latency", true],
+        ["/clear", "local", true]
+      ];
+      function renderCmdMenu(val) {
+        const menu = $("cmd-menu");
+        if (!val.startsWith("/") || val.includes(" ")) { menu.style.display = "none"; return; }
+        const q = val.toLowerCase();
+        const matches = COMMANDS.filter(([c]) => c.startsWith(q));
+        if (!matches.length) { menu.style.display = "none"; return; }
+        menu.replaceChildren();
+        for (const [cmd, desc, runNow] of matches) {
+          const b = document.createElement("button");
+          b.type = "button"; b.className = "cmd-item";
+          b.innerHTML = cmd + " <span>" + desc + "</span>";
+          b.onclick = () => {
+            if (runNow) { input.value = cmd; $("composer").requestSubmit(); }
+            else { input.value = cmd + " "; input.focus(); }
+            menu.style.display = "none";
+          };
+          menu.append(b);
+        }
+        menu.style.display = "flex";
+      }
+
+      async function uploadPickedFile(file) {
+        if (!file) return;
+        addNotice("Uploading image…");
+        try {
+          const objUrl = URL.createObjectURL(file);
+          const img = await new Promise((res, rej) => {
+            const el = new Image();
+            el.onload = () => res(el);
+            el.onerror = rej;
+            el.src = objUrl;
+          });
+          let b64 = "";
+          const tries = [
+            [1024, 0.78],
+            [1024, 0.6],
+            [768, 0.65],
+            [640, 0.55]
+          ];
+          for (const [maxDim, q] of tries) {
+            const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+            const c = document.createElement("canvas");
+            c.width = Math.max(1, Math.round((img.width || 1) * scale));
+            c.height = Math.max(1, Math.round((img.height || 1) * scale));
+            c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+            b64 = c.toDataURL("image/jpeg", q).split(",")[1] || "";
+            if (b64.length > 0 && b64.length <= 450000) break;
+          }
+          URL.revokeObjectURL(objUrl);
+          if (!b64 || b64.length > 470000) {
+            addNotice("Image is too large even after compression.");
+            return;
+          }
+          const isPrivUpload = Boolean($("img-priv-chk")?.checked || privateTarget);
+          const resp = await fetch("/upload", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ room, mime: "image/jpeg", dataBase64: b64, private: isPrivUpload })
+          });
+          const out = await resp.json();
+          if (out && out.ok && out.url) {
+            $("img-input").value = out.url;
+            attachedImg = out.url;
+            try { await navigator.clipboard.writeText(out.url); } catch {}
+            addNotice((isPrivUpload ? "🔒 Private image ready" : "Image ready") + " — press SEND (URL copied).");
+            input.focus();
+          } else {
+            addNotice("Upload failed: " + (out?.error || resp.status));
+          }
+        } catch (err) {
+          addNotice("Upload error.");
+        }
+      }
+      $("file-btn").onclick = () => $("file-input").click();
+      $("cam-btn").onclick = () => $("cam-input").click();
+      $("file-input").onchange = e => { uploadPickedFile(e.target.files?.[0]); e.target.value = ""; };
+      $("cam-input").onchange = e => { uploadPickedFile(e.target.files?.[0]); e.target.value = ""; };
+      const qsParams = new URLSearchParams(location.search);
+      if (qsParams.get("upload") === "1") {
+        $("img-bar").style.display = "flex";
+      }
+      if (qsParams.get("private") === "1" && $("img-priv-chk")) {
+        $("img-priv-chk").checked = true;
+      }
 
       input.addEventListener("input", () => {
         $("counter").textContent = \`\${input.value.length}/1000\`;
+        renderCmdMenu(input.value);
         if (socket && socket.readyState === WebSocket.OPEN) {
           socket.send(JSON.stringify({ type: "typing", active: input.value.length > 0 }));
           clearTimeout(typingStopTimer);
@@ -733,19 +921,31 @@ export function renderWebHtml(defaultRooms: string[]): string {
           input.value = ""; $("counter").textContent = "0/1000"; return;
         }
 
-        const isCmd = text.startsWith("/") && !text.toLowerCase().startsWith("/me ");
+        const isCmd = text.startsWith("/") && !text.toLowerCase().startsWith("/me ") && !text.toLowerCase().startsWith("/w ") && !text.toLowerCase().startsWith("/pm ");
         if (!isCmd) {
           const clientId = \`web_\${++seq}_\${Date.now()}\`;
           const img = attachedImg && isHttpsUrl(attachedImg) ? attachedImg : null;
+          const whisperMatch = !privateTarget ? text.match(/^!@([^\\s]+)(?:\\s+([\\s\\S]*))?$/) : null;
+          const privTo = privateTarget || (whisperMatch ? whisperMatch[1] : "");
+          const displayText = whisperMatch ? (whisperMatch[2] || img || "") : (text || img || "");
           pending.set(clientId, true);
           events.push({
             id: 0, clientId, pending: true, kind: text.startsWith("/me ") ? "action" : "message",
-            nick: myNick, text: text.startsWith("/me ") ? text.slice(4) : (text || img || ""), imageUrl: img, time: Date.now(),
+            nick: myNick, text: text.startsWith("/me ") ? text.slice(4) : displayText, imageUrl: img, time: Date.now(),
             replyTo: replyTarget?.id, replyNick: replyTarget?.nick, replyPreview: replyTarget?.text?.slice(0, 70),
+            private: Boolean(privTo), privateToNick: privTo || undefined,
           });
           renderMessages();
-          socket.send(JSON.stringify({ type: "input", text: text || img || "", imageUrl: img || undefined, clientId, replyTo: replyTarget?.id }));
-          replyTarget = null; attachedImg = ""; $("img-input").value = ""; $("img-bar").style.display = "none";
+          socket.send(JSON.stringify({
+            type: "input",
+            text: text || img || "",
+            imageUrl: img || undefined,
+            clientId,
+            replyTo: replyTarget?.id,
+            privateTo: privateTarget || undefined,
+          }));
+          replyTarget = null; privateTarget = ""; attachedImg = ""; $("img-input").value = ""; $("img-bar").style.display = "none";
+          if ($("img-priv-chk")) $("img-priv-chk").checked = false;
           updateReplyBar();
         } else {
           socket.send(JSON.stringify({ type: "input", text }));

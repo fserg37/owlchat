@@ -1,57 +1,93 @@
 # OwlChat
 
-A fast, self-hostable terminal-style real-time chat system built for **omalauncher** (OWL widget) and the web, powered by **Cloudflare Workers + Durable Objects (SQLite)**.
+**Language:** **English** | [Русский](docs/readme/README.ru.md) | [Қазақша](docs/readme/README.kk.md) | [Українська](docs/readme/README.uk.md) | [Беларуская](docs/readme/README.be.md) | [中文](docs/readme/README.zh.md) | [Español](docs/readme/README.es.md) | [हिन्दी](docs/readme/README.hi.md) | [العربية](docs/readme/README.ar.md) | [Français](docs/readme/README.fr.md) | [Português](docs/readme/README.pt.md) | [বাংলা](docs/readme/README.bn.md) | [日本語](docs/readme/README.ja.md) | [Deutsch](docs/readme/README.de.md) | [Türkçe](docs/readme/README.tr.md)
 
-Inspired by the protocol ideas of [OmaChat](https://chat.omachat.workers.dev/) (`tarikyolak/omachat`, MIT) and redesigned from the ground up with persistent rooms, replies, reactions, message editing/deletion, typing indicators, and a theme-aware OWL client.
+**OwlChat** (v1.2.7) is a fast, self-hostable terminal-style real-time chat system for **omalauncher** (native OWL 29 widget) and the **web**, powered by **Cloudflare Workers + Durable Objects (SQLite)**.
 
-## Features
+Inspired by the protocol ideas of [OmaChat](https://chat.omachat.workers.dev/) (`tarikyolak/omachat`, MIT) and significantly expanded with persistent multi-room history, private messages and private images, auto-translation across 50 languages, camera/file uploads, slash command menus, moderation tools, and themes.
 
-### Server (Cloudflare Workers + Durable Objects)
-- **WebSocket Hibernation API** — minimal cost on Cloudflare's free tier
-- **Durable Object SQLite storage** — persistent message history (no 24h cutoff), reactions, room topic, and mutes
-- **Multi-room architecture** — each room (`#general`, `#dev`, `#random`, `#ru`, or any custom slug) runs in its own Durable Object
-- **Delivery ACKs** (`clientId` → `accepted` / `rejected` with structured reason)
-- **Replies / quotes** (`replyTo`)
-- **Emoji reactions** (toggle per user, synced live)
-- **Edit & delete own messages** using SHA-256 hashed opaque `authorToken` (never exposed in UI)
-- **History pagination** (`history_before`)
-- **Typing indicators** (ephemeral, throttled)
-- **Moderation & anti-abuse**: per-socket token-bucket rate limiter, 1000-char limit, Unicode nick validation, `resumeToken` mute continuity across reconnects, optional `ADMIN_TOKEN` for `/kick`, `/mute`, `/topic`
-- **Built-in web client** served at `/` with strict CSP and zero external dependencies
-- **Health endpoint** at `GET /health`
+---
 
-### OWL Widget (`widget/owlchat.owl`)
-- Targets **OWL 29** (uses theme colors, `hash()` + `hsl()` deterministic nick colors, `strings { en, ru }` localization, multiline `Input`, `paste()`, `copy()`, `haptic()`, `notify()` on `@nick` mentions)
-- **Rooms switcher** (`#general`, `#dev`, `#random`, `#ru` + `/join <room>`)
-- **Optimistic delivery status** with per-message pending/confirmed/error feedback
-- **Tap a message** to open quick action bar: Reply, React (`👍`, `❤️`, `😂`, `🔥`, `👀`), Copy, Edit/Delete (own messages)
-- **Live typing indicator** & online users overlay
-- **Encrypted secrets** (`authorToken`, `resumeToken`) stored by omalauncher
-- **Clean offline-first toggle** & character counter (`len/1000`)
+## Detailed Feature Overview
+
+### 1. Multi-Room Real-Time Architecture
+- **WebSocket Hibernation API** on Cloudflare Durable Objects for low latency and minimal cost on the free tier.
+- **Persistent SQLite storage per room** (no 24-hour expiration or 100-message cap), with `history_before` pagination to load older messages.
+- **Custom rooms & quick filter**: built-in rooms (`#general`, `#dev`, `#random`, `#ru`) plus live room filtering and creating/joining any custom room slug (`^[a-z0-9][a-z0-9_-]{0,23}$`) via the `+` button or `/join <room>`.
+- **Delivery acknowledgements (`ACK`)**: optimistic UI sends with `clientId` tracking (`sending…`, `accepted`, or `rejected` with clear reason).
+- **Live presence & typing indicators**: real-time online user list and throttled ephemeral typing indicators.
+
+### 2. Private Messages (Whispers) Inside Group Chats
+- **Server-enforced privacy**: private messages are delivered **only** to the sender's and recipient's connections (matched by hashed `authorId`, not just nickname). Other users never receive them in live broadcasts or history pagination.
+- **Multiple ways to send**:
+  - Tap the **🔒** button in the action bar of any message to reply privately.
+  - Toggle **🔒** directly inside the reply banner.
+  - Tap **🔒** next to any online user in the `USERS` overlay (or web sidebar).
+  - Type `!@nick <message>` or `/w <nick> <message>` (alias `/pm <nick> <message>`).
+- **Offline safety**: if the recipient is offline, the server rejects delivery instead of posting publicly.
+- **Isolated actions**: reactions, edits, deletes, and reports on a private message are strictly scoped to the two participants (not even admins receive or delete private messages).
+- **Private images**: images uploaded in private mode receive a 192-bit random secret key (`?k=<accessKey>`), return `403 Forbidden` without the key, use `Cache-Control: private, no-store`, and are automatically removed from SQLite when the private message is deleted.
+- **Privacy note**: private messages are private **only within this chat** (not end-to-end encrypted).
+
+### 3. Camera & File Image Uploads + Tap-to-Load Previews
+- **Server upload backend**: `POST /upload` stores JPEG/PNG/WebP/GIF images (up to 350 KB, last 100 images per room) in Durable Object SQLite and serves them at `GET /img/<room>/<id>.<ext>` (so URLs are recognized as images even when pasted as plain text).
+- **Smartphone camera & file picker**: the responsive web UI includes `📁 File` and `📷 Camera` (`capture="environment"`) buttons with multi-step `<canvas>` JPEG compression (1024px → 768px → 640px, reducing quality as needed) so large smartphone photos fit cleanly under the limit. Uploaded URLs are automatically attached and copied to the clipboard.
+- **OWL widget integration**: tap `📷` in the composer or image bar to open the current room's uploader directly in Android's browser (`?room=<r>&upload=1`, plus `&private=1` when replying privately). Because OWL `pickImage()` returns launcher-local handles without raw bytes, the browser upload bridge works reliably on every phone.
+- **Safe viewing**: images in the OWL widget load only on tap (`🖼 Show image`) to protect bandwidth and privacy. Clicking a loaded image opens the full URL; web links open via clickable `↗` chips.
+
+### 4. Auto-Translation & 50-Language Localization
+- **Automatic system language UI**: the OWL widget includes a `strings` block with **50 languages** (including English, Russian, Kazakh, Ukrainian, Belarusian, Chinese, Spanish, Hindi, Arabic, French, Portuguese, Bengali, Japanese, German, Turkish, and 35 more). omalauncher automatically selects the phone's system language (falling back to English). Newer moderation/privacy keys are translated in `en` and `ru` and fall back to English in other sets.
+- **Server-side auto-translate**: powered by Google Translate (`GTX`) with automatic language detection and **Cloudflare Workers AI** (`@cf/meta/m2m100-1.2b`) fallback. Public translations are cached in SQLite (`translations` table).
+- **Explicit opt-in for private message translation**: disabled by default! Users can toggle **Translate private** (`🔒`) inside the auto-translate settings in both the widget and web client. When enabled, private translations are sent only to opted-in participants and are **never** stored in the shared SQLite cache.
+- **Clear privacy notice**: both clients clearly inform users (plus a warning banner/dialog when enabling) that auto-translate sends unencrypted original and translated text to Google Translate / Workers AI.
+
+### 5. Rich Chat Interactions
+- **Replies / quotes** (`replyTo`) with quoted nickname and preview.
+- **Emoji reactions** (`👍`, `❤️`, `😂`, `🔥`, `👀`, `✅`, `🎉`, `🚀` or custom short emoji up to 8 chars) — rendered via `keys()` + `get()` in OWL for full compatibility.
+- **Edit & delete own messages** across reconnects using SHA-256 hashed opaque `authorToken` (stored as an encrypted `secret` in omalauncher).
+- **Mentions highlighting**: `@nick` mentions stand out visually and trigger Android `notify()` alerts in the OWL widget (and optional audio ping in the web client).
+- **Slash command dropdown**: typing `/` (with no space yet) opens an interactive command picker in both the widget and web client (`/help`, `/nick`, `/me`, `/w`, `/join`, `/lang`, `/users`, `/rooms`, `/topic`, `/auth`, `/ping`, `/clear`).
+- **Robust nickname persistence**: automatic `restore_auth` before `restore_nick`, server-side stale socket eviction (`reclaimNickIfSameAuthor`), `nickQuietUntil` guard while editing, and whitespace-safe Unicode nickname validation (up to 24 characters).
+
+### 6. Themes, Moderation & Security
+- **Themes**: switch between **System** (follows Omarchy theme colors), **Dark**, and **Light** in both widget and web UI.
+- **User blocking & reporting**: block/unblock noisy users locally (`BLOCK` / `UNBLOCK`), and report messages (`REPORT`) which copies details and records a deduplicated report on the server (`reports` table).
+- **Admin moderation (`/auth`, `/topic`, `/kick`, `/mute`)**: set your own secret `ADMIN_TOKEN` on Cloudflare Workers (`npx wrangler secret put ADMIN_TOKEN`). In chat, under any nickname, run `/auth <your-token>` (validated timing-safely) to unlock `/topic`, `/kick`, and `/mute` for that session.
+- **Anti-abuse**: per-socket token-bucket rate limiter, 1000-character message cap, `resumeToken` mute continuity across reconnects, strict CSP headers on the web UI, and safe URL extraction.
+
+---
 
 ## Repository Structure
 
 ```text
 owlchat/
+├── README.md                  # English documentation (default)
+├── HANDOFF.md                 # Concise maintainer / agent handoff notes
 ├── docs/
-│   ├── protocol.md          # Complete OwlChat v1 WebSocket protocol spec
-│   └── omachat-notes.md     # Study notes on OmaChat v1.0 protocol & trade-offs
+│   ├── protocol.md            # Complete OwlChat v1.2.7 protocol spec
+│   ├── omachat-notes.md       # Study notes on OmaChat v1.0
+│   └── readme/                # 14 translated READMEs (15 languages total)
 ├── reference/
-│   └── omachat-v1.0.0.owl   # Original MIT-licensed OmaChat widget kept for reference
+│   └── omachat-v1.0.0.owl     # Original MIT OmaChat reference
 ├── server/
 │   ├── package.json
 │   ├── tsconfig.json
 │   ├── wrangler.jsonc
 │   ├── src/
-│   │   ├── index.ts         # Worker router (/ws, /health, /)
-│   │   ├── protocol.ts      # Shared types, validation & command helpers
-│   │   ├── room.ts          # ChatRoom Durable Object (SQLite + WS Hibernation)
-│   │   └── web.ts           # Embedded responsive terminal web client
+│   │   ├── index.ts           # Worker router (/health, /translate, /upload, /img, /ws, /)
+│   │   ├── protocol.ts        # Types, validators, whisper parser, 50-lang allowlist
+│   │   ├── room.ts            # ChatRoom Durable Object (SQLite + WS Hibernation)
+│   │   ├── translate.ts       # GTX + Workers AI translation helper
+│   │   └── web.ts             # Single-file responsive web client
 │   └── test/
-│       └── protocol.test.mjs
+│       └── protocol.test.mjs  # Unit tests (8/8 passing)
 └── widget/
-    └── owlchat.owl          # Upgraded omalauncher OWL widget
+    ├── owlchat.owl            # omalauncher OWL 29 widget (v1.2.7)
+    ├── preview.png            # Home tile preview
+    └── preview-screen.png     # Full-screen preview
 ```
+
+---
 
 ## Quick Start
 
@@ -60,38 +96,32 @@ owlchat/
 ```bash
 cd server
 npm install
-npm test
 npm run typecheck
+npm test
 npx wrangler login
 npx wrangler deploy
 ```
 
-Optional secrets:
+Enable admin commands (choose any strong password/string as `ADMIN_TOKEN`):
 ```bash
-# Enable /kick, /mute, /topic admin commands
 npx wrangler secret put ADMIN_TOKEN
+```
+Then in chat (from any nickname):
+```text
+/auth <your-admin-token>
+/topic Welcome to OwlChat!
 ```
 
 ### 2. Install the OWL Widget
 
-1. Open `widget/owlchat.owl` and replace `owlchat.example.com` with your deployed Worker domain (e.g. `owlchat.<subdomain>.workers.dev`).
-2. Copy the file to your omalauncher widgets folder:
+1. If using your own Worker domain, replace `owlchat.omch.workers.dev` in `widget/owlchat.owl`.
+2. Copy into omalauncher's widgets directory and verify:
    ```bash
    cp widget/owlchat.owl ~/.config/omalauncher/widgets/owlchat.owl
    owl-check ~/.config/omalauncher/widgets/owlchat.owl
    ```
-3. The tile appears on your home screen within a second.
 
-## RU (кратко)
-
-**OwlChat** — свой чат для **omalauncher** (OWL-виджет) + лёгкий веб-клиент на базе **Cloudflare Workers + Durable Objects (SQLite)**.
-
-Что улучшено по сравнению с OmaChat v1.0:
-- постоянная история в SQLite вместо 24-часового окна на 100 сообщений;
-- комнаты (`#general`, `#dev`, `#random`, `#ru` и произвольные через `/join`);
-- ответы (replies), реакции (emoji), редактирование и удаление своих сообщений;
-- индикатор печати (`typing`), пинг (`/ping`), пагинация истории;
-- виджет на **OWL 29**: цвета по теме Omarchy, хеш-цвета ников, локализация `RU / EN`, многострочный ввод, счётчик символов, `paste()` / `copy()`, вибрация и уведомления при упоминании `@ник`.
+---
 
 ## License
 

@@ -108,4 +108,17 @@ test("sanitizeHttpsUrl allows only https URLs and extracts images", () => {
   assert.equal(sanitizeHttpsUrl("http://example.com/a.png"), null);
   assert.equal(sanitizeHttpsUrl("javascript:alert(1)"), null);
   assert.equal("look https://cdn.site.org/pic.webp?v=2!".match(IMAGE_URL_RE)?.[0], "https://cdn.site.org/pic.webp?v=2!");
+  assert.equal("https://owlchat.omch.workers.dev/img/general/abcd12345678.jpg?k=deadbeef".match(IMAGE_URL_RE)?.[0], "https://owlchat.omch.workers.dev/img/general/abcd12345678.jpg?k=deadbeef");
+});
+
+const parseWhisper = (text) => {
+  const m = text.match(/^!@([^\s\p{Cc}\p{Cf}]+)(?:\s+([\s\S]*))?$/u);
+  return m ? { target: m[1].trim(), body: (m[2] ?? "").trim() } : null;
+};
+
+test("parseWhisper extracts target nick and message body including unicode", () => {
+  assert.deepEqual(parseWhisper("!@Рок_42 привет лично"), { target: "Рок_42", body: "привет лично" });
+  assert.deepEqual(parseWhisper("!@Rock"), { target: "Rock", body: "" });
+  assert.equal(parseWhisper("hello !@Rock"), null);
+  assert.equal(parseWhisper("@Rock public mention"), null);
 });

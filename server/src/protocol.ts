@@ -36,6 +36,8 @@ export interface ChatEvent {
   replyPreview?: string | null;
   editedAt?: number | null;
   deleted?: boolean;
+  private?: boolean;
+  privateToNick?: string | null;
   reactions?: Record<string, string[]>;
   mine?: boolean;
   clientId?: string;
@@ -52,17 +54,19 @@ export type StoredMessageRow = {
   reply_to: number | null;
   reply_nick: string | null;
   reply_preview: string | null;
+  private_to: string | null;
+  private_to_nick: string | null;
   edited_at: number | null;
   deleted: number;
   time: number;
 };
 
 export type ClientPacket =
-  | { type: "input"; text: string; imageUrl?: string; clientId?: string; replyTo?: number }
+  | { type: "input"; text: string; imageUrl?: string; clientId?: string; replyTo?: number; privateTo?: string }
   | { type: "restore_nick"; nick: string }
   | { type: "restore_auth"; token: string }
   | { type: "resume_moderation"; token: string }
-  | { type: "set_lang"; lang: string }
+  | { type: "set_lang"; lang: string; translatePrivate?: boolean }
   | { type: "react"; messageId: number; emoji: string }
   | { type: "edit"; messageId: number; text: string }
   | { type: "delete"; messageId: number }
@@ -163,6 +167,12 @@ export function parseSlashCommand(text: string): { cmd: string; arg: string } | 
   const match = text.match(/^\/([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/);
   if (!match) return null;
   return { cmd: match[1].toLowerCase(), arg: (match[2] ?? "").trim() };
+}
+
+export function parseWhisper(text: string): { target: string; body: string } | null {
+  const m = text.match(/^!@([^\s\p{Cc}\p{Cf}]+)(?:\s+([\s\S]*))?$/u);
+  if (!m) return null;
+  return { target: m[1].trim(), body: (m[2] ?? "").trim() };
 }
 
 export function randomToken(bytes = 24): string {
