@@ -1,10 +1,17 @@
-name: Deploy version branches
+name: Deploy version manually
 
 on:
-  push:
-    branches:
-      - "*.*"
   workflow_dispatch:
+    inputs:
+      branch:
+        description: "Version branch to deploy (e.g. 1.4.0)"
+        required: true
+        type: string
+      deploy_production:
+        description: "Also deploy to production worker (owlchat)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -14,6 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -22,22 +31,6 @@ jobs:
       - run: npm ci --prefix server
       - run: npm --prefix server run typecheck
       - run: npm --prefix server test
-
-      - name: Classify version branch
-        id: branch
-        shell: bash
-        run: |
-          branch="${GITHUB_REF_NAME}"
-          if [[ "$branch" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            kind=stable
-          elif [[ "$branch" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            kind=preview
-          else
-            kind=other
-          fi
-          echo "kind=$kind" >> "$GITHUB_OUTPUT"
-          echo "worker=owlchat-${branch//./-}" >> "$GITHUB_OUTPUT"
-          echo "branch=$branch" >> "$GITHUB_OUTPUT"
 
       - name: Check Cloudflare deployment secrets
         id: cloudflare
@@ -49,50 +42,34 @@ jobs:
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets to enable deployment."
+            echo "::error::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets to enable deployment."
+            exit 1
           fi
 
-      - name: Deploy isolated version Worker
-        if: steps.branch.outputs.kind != 'other' && steps.cloudflare.outputs.ready == 'true'
+      - name: Deploy selected version Worker
         working-directory: server
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          VERSION_BRANCH: ${{ steps.branch.outputs.branch }}
-          WORKER_NAME: ${{ steps.branch.outputs.worker }}
+          VERSION_BRANCH: ${{ inputs.branch }}
           BUILD_COMMIT: ${{ github.sha }}
         run: |
+          worker_name="owlchat-${VERSION_BRANCH//./-}"
           npx wrangler deploy \
-            --name "$WORKER_NAME" \
+            --name "$worker_name" \
             --var "BUILD_BRANCH:$VERSION_BRANCH" \
             --var "BUILD_COMMIT:$BUILD_COMMIT"
 
-      - name: Deploy active stable branch to production
-        if: steps.branch.outputs.kind == 'stable' && steps.cloudflare.outputs.ready == 'true'
+      - name: Deploy to production
+        if: inputs.deploy_production == true
         working-directory: server
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          VERSION_BRANCH: ${{ steps.branch.outputs.branch }}
+          VERSION_BRANCH: ${{ inputs.branch }}
           BUILD_COMMIT: ${{ github.sha }}
-          SYSTEMS_DEPLOY_TOKEN: ${{ secrets.SYSTEMS_DEPLOY_TOKEN }}
-        shell: bash
         run: |
-          active_branch="$(curl --fail --silent --show-error https://owlchat.omch.workers.dev/systems/election | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).activeBranch))')"
-          if [ "$active_branch" != "$VERSION_BRANCH" ]; then
-            echo "This stable version is not the community-selected production branch."
-            exit 0
-          fi
           npx wrangler deploy \
             --name owlchat \
             --var "BUILD_BRANCH:$VERSION_BRANCH" \
             --var "BUILD_COMMIT:$BUILD_COMMIT"
-          if [ -n "$SYSTEMS_DEPLOY_TOKEN" ]; then
-            curl --fail --silent --show-error \
-              -H "Authorization: Bearer $SYSTEMS_DEPLOY_TOKEN" \
-              -H "Content-Type: application/json" \
-              --data "{\"branch\":\"$VERSION_BRANCH\",\"commit\":\"$BUILD_COMMIT\"}" \
-              https://owlchat.omch.workers.dev/systems/activate
-          else
-            echo "::warning::Set SYSTEMS_DEPLOY_TOKEN in GitHub and Cloudflare to update the active commit record."
-          fi
