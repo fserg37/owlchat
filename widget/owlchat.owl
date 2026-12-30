@@ -1,11 +1,11 @@
-// OwlChat v1.4.0 — multi-room chat with translation, images, moderation fixes, and version switching.
+// OwlChat v1.4.1 — more color themes, moderation fixes, and stable manual deploy flow.
 // Backend: Cloudflare Workers + Durable Objects (SQLite) at owlchat.omch.workers.dev
 widget "OwlChat" {
   meta {
     owl: 29
     category: "fun"
     description: "OwlChat: multi-room chat on the OwlChat server, with translation, images, and version switching."
-    version: "1.4.0"
+    version: "1.4.1"
     license: "MIT"
   }
   size: 4x3
@@ -69,21 +69,30 @@ widget "OwlChat" {
 
   source now = clock every 1s
 
-  // Theme selection: "system" (Omarchy), "dark", or "light"
-  state themeMode = "system" persist
-  let pal = themeMode == "light" ? {
-    bg: "#f1f5f9", panel: "#ffffff", fg: "#1e293b", muted: "#64748b",
-    border: "#cbd5e1", accent: "#2563eb", ok: "#16a34a", warn: "#b45309",
-    bad: "#dc2626", info: "#0284c7", mentionBg: "#dbeafe", chipBg: "#e2e8f0"
-  } : themeMode == "dark" ? {
-    bg: "#0b0f14", panel: "#111821", fg: "#e2e8f0", muted: "#8b9eb3",
-    border: "#253447", accent: "#7aa2f7", ok: "#7ee787", warn: "#e3b341",
-    bad: "#f85149", info: "#7dcfff", mentionBg: "#1e3a5f", chipBg: "#192330"
-  } : {
-    bg: background, panel: dark_background, fg: foreground, muted: muted,
-    border: border, accent: accent, ok: green, warn: yellow,
-    bad: red, info: cyan, mentionBg: alpha(accent, 0.22), chipBg: surface
-  }
+  // Theme selection
+  state themeId = "system" persist
+  state showThemes = false
+  let themeList = [
+    {id: "system", name: "System", bg: background, panel: dark_background, fg: foreground, muted: muted, border: border, accent: accent, ok: green, warn: yellow, bad: red, info: cyan, mentionBg: alpha(accent, 0.22), chipBg: surface},
+    {id: "light", name: "Light", bg: "#f1f5f9", panel: "#ffffff", fg: "#1e293b", muted: "#64748b", border: "#cbd5e1", accent: "#2563eb", ok: "#16a34a", warn: "#b45309", bad: "#dc2626", info: "#0284c7", mentionBg: "#dbeafe", chipBg: "#e2e8f0"},
+    {id: "dark", name: "Dark", bg: "#0b0f14", panel: "#111821", fg: "#e2e8f0", muted: "#8b9eb3", border: "#253447", accent: "#7aa2f7", ok: "#7ee787", warn: "#e3b341", bad: "#f85149", info: "#7dcfff", mentionBg: "#1e3a5f", chipBg: "#192330"},
+    {id: "black_orange", name: "Black Orange", bg: "#121212", panel: "#1c1c1c", fg: "#f5f5f5", muted: "#b0b0b0", border: "#3a2a1a", accent: "#ff8a00", ok: "#7bd88f", warn: "#ffb347", bad: "#ff5c5c", info: "#ffb067", mentionBg: "#3a2408", chipBg: "#26211c"},
+    {id: "lavender", name: "Lavender", bg: "#f6f3ff", panel: "#ffffff", fg: "#241a3a", muted: "#6d5f86", border: "#d9cff2", accent: "#7c5cff", ok: "#2f9e63", warn: "#c58a1a", bad: "#d94862", info: "#6b7cff", mentionBg: "#ebe4ff", chipBg: "#efe9fb"},
+    {id: "dark_pink", name: "Dark Pink", bg: "#1a1016", panel: "#25161f", fg: "#fdeaf3", muted: "#d2a9bf", border: "#4a2a3a", accent: "#ff5fa2", ok: "#7ee2a8", warn: "#ffcc66", bad: "#ff6b7a", info: "#ff9bd0", mentionBg: "#4a1f35", chipBg: "#2f1b27"},
+    {id: "sakura", name: "Sakura", bg: "#fff7fa", panel: "#ffffff", fg: "#3b2430", muted: "#8a6474", border: "#f0d6e2", accent: "#e85d9a", ok: "#2f9e63", warn: "#d08a2e", bad: "#d94862", info: "#c06ad8", mentionBg: "#fde8f1", chipBg: "#faedf2"},
+    {id: "ocean", name: "Ocean", bg: "#08131d", panel: "#0f2030", fg: "#e6f4ff", muted: "#8fb0c7", border: "#1f3a52", accent: "#38bdf8", ok: "#4ade80", warn: "#fbbf24", bad: "#fb7185", info: "#7dd3fc", mentionBg: "#12324a", chipBg: "#13283a"},
+    {id: "forest", name: "Forest", bg: "#0f1712", panel: "#17231b", fg: "#e8f3ea", muted: "#9ab3a1", border: "#294033", accent: "#4caf7d", ok: "#7ee2a8", warn: "#e3b341", bad: "#ff6b6b", info: "#7fd7b0", mentionBg: "#1d3a2b", chipBg: "#1a2d22"},
+    {id: "mint", name: "Mint", bg: "#f2fbf8", panel: "#ffffff", fg: "#1f3b35", muted: "#5f7f77", border: "#cfe7df", accent: "#1aa37a", ok: "#2f9e63", warn: "#cc8a1a", bad: "#d95c5c", info: "#2a9db0", mentionBg: "#dff5ee", chipBg: "#e8f6f2"},
+    {id: "sunset", name: "Sunset", bg: "#1c1210", panel: "#2a1915", fg: "#fff1e8", muted: "#d2b0a3", border: "#5a3428", accent: "#ff7a45", ok: "#7bd88f", warn: "#ffbf47", bad: "#ff5f6d", info: "#ff9f68", mentionBg: "#4a251d", chipBg: "#341f1a"},
+    {id: "crimson", name: "Crimson", bg: "#170d10", panel: "#221216", fg: "#fbeff1", muted: "#cda8b0", border: "#4a242d", accent: "#e63956", ok: "#7bd88f", warn: "#f0b35a", bad: "#ff5c7a", info: "#ff7b93", mentionBg: "#451c26", chipBg: "#2d171c"},
+    {id: "midnight", name: "Midnight", bg: "#0a1020", panel: "#121a30", fg: "#e8eeff", muted: "#9aa8c7", border: "#263253", accent: "#6ea8ff", ok: "#7ee2a8", warn: "#f2c14e", bad: "#ff6b7a", info: "#8fd3ff", mentionBg: "#1a2a52", chipBg: "#18213a"},
+    {id: "coffee", name: "Coffee", bg: "#f7f2ec", panel: "#fffaf5", fg: "#3a2d24", muted: "#7a6a5f", border: "#ddd0c2", accent: "#a86a3d", ok: "#5a9a63", warn: "#c98a2a", bad: "#c85a4a", info: "#8a7ad8", mentionBg: "#efe2d6", chipBg: "#f2e8dd"},
+    {id: "graphite", name: "Graphite", bg: "#151515", panel: "#1f1f1f", fg: "#f0f0f0", muted: "#b3b3b3", border: "#3a3a3a", accent: "#d0d0d0", ok: "#8fd19a", warn: "#e0c06a", bad: "#e07a7a", info: "#a8c7ff", mentionBg: "#333333", chipBg: "#2a2a2a"},
+    {id: "contrast", name: "High Contrast", bg: "#000000", panel: "#111111", fg: "#ffffff", muted: "#e0e0e0", border: "#ffffff", accent: "#ffd400", ok: "#00ff7f", warn: "#ffb000", bad: "#ff4d4d", info: "#00d4ff", mentionBg: "#333300", chipBg: "#1f1f1f"}
+  ]
+  let selectedThemeRows = themeList.filter(t => t.id == themeId)
+  let selectedTheme = first(selectedThemeRows) ?? themeList[0]
+  let pal = selectedTheme
 
   let reportContact = "fserg37@gmail.com"
 
@@ -104,7 +113,7 @@ widget "OwlChat" {
   state latestId = 0
   state hasMore = false
 
-  let appVersion = "1.4.0"
+  let appVersion = "1.4.1"
   let serverUrl = "https://owlchat.omch.workers.dev"
   let wsUrl = "wss://owlchat.omch.workers.dev/ws?room=${enc(room)}"
 
@@ -178,7 +187,8 @@ widget "OwlChat" {
   state users = []
   state typingUsers = []
 
-  let btnFg = themeMode == "light" ? "#ffffff" : themeMode == "dark" ? "#0b0f14" : background
+  let nickLum = contains(["light","lavender","sakura","mint","coffee"], themeId) ? 0.36 : 0.72
+  let btnFg = contains(["light","lavender","sakura","mint","coffee"], themeId) ? "#ffffff" : pal.bg
   let connected = connectionRequested && chat.open && ready
   let roomCutoff = get(clearMarks, "${serverSession}:${room}", 0)
   let othersTyping = typingUsers.filter(u => u != nick)
@@ -540,7 +550,7 @@ widget "OwlChat" {
       Text { text: connected ? "● ${len(users)}" : "○"; font: mono; fontSize: 10.5; color: connected ? pal.ok : pal.muted }
     }
     Text {
-      text: "v1.4.0 • owlchat.omch.workers.dev"
+      text: "v1.4.1 • owlchat.omch.workers.dev"
       font: mono
       fontSize: 9.5
       color: pal.accent
@@ -561,7 +571,7 @@ widget "OwlChat" {
           background: m.isMention ? pal.mentionBg : transparent
           spans: [
             {text: "${m.time} ", color: pal.muted},
-            {text: m.kind == "action" ? "* ${m.nick} " : (m.private ? "🔒 ${m.nick}: " : "${m.nick}: "), color: m.private ? pal.warn : hsl(floor(hash(lower(m.nick)) * 360), 0.72, themeMode == "light" ? 0.36 : 0.72), bold: true},
+            {text: m.kind == "action" ? "* ${m.nick} " : (m.private ? "🔒 ${m.nick}: " : "${m.nick}: "), color: m.private ? pal.warn : hsl(floor(hash(lower(m.nick)) * 360), 0.72, nickLum), bold: true},
             {text: m.trText != "" ? m.trText : m.text, color: m.pending ? pal.muted : pal.fg}
           ]
         }
@@ -613,7 +623,7 @@ widget "OwlChat" {
             }
           }
         }
-        Text { text: "v1.4.0"; font: mono; fontSize: 9; color: pal.muted }
+        Text { text: "v1.4.1"; font: mono; fontSize: 9; color: pal.muted }
         if connected {
           Text { text: str.online(len(users)); font: mono; fontSize: 10; color: pal.info }
         }
@@ -622,7 +632,7 @@ widget "OwlChat" {
           font: mono
           fontSize: 11
           bold: true
-          color: hsl(floor(hash(lower(connected ? nick : (preferredNick != "" ? preferredNick : "guest"))) * 360), 0.72, themeMode == "light" ? 0.36 : 0.72)
+          color: hsl(floor(hash(lower(connected ? nick : (preferredNick != "" ? preferredNick : "guest"))) * 360), 0.72, nickLum)
           padding: [10, 7]
           background: editingNick ? pal.mentionBg : pal.chipBg
           border: 1
@@ -644,10 +654,10 @@ widget "OwlChat" {
           borderColor: autoTranslate ? pal.accent : pal.border
           radius: 4 * corners
           padding: [7, 4]
-          onTap: { showLangs = !showLangs; showUsers = false; haptic("light") }
+          onTap: { showLangs = !showLangs; showUsers = false; showThemes = false; haptic("light") }
         }
         Text {
-          text: themeMode == "light" ? "☀ ${str.themeLight}" : themeMode == "dark" ? "☾ ${str.themeDark}" : "◐ ${str.themeSys}"
+          text: "🎨 ${selectedTheme.name}"
           font: mono
           fontSize: 10
           color: pal.fg
@@ -656,10 +666,7 @@ widget "OwlChat" {
           borderColor: pal.border
           radius: 4 * corners
           padding: [5, 2]
-          onTap: {
-            themeMode = themeMode == "system" ? "dark" : themeMode == "dark" ? "light" : "system"
-            haptic("light")
-          }
+          onTap: { showThemes = !showThemes; showLangs = false; showUsers = false; haptic("light") }
         }
         Text { text: "v${appVersion}"; font: mono; fontSize: 10; color: pal.muted }
       }
@@ -867,7 +874,7 @@ widget "OwlChat" {
                   {text: "[${msg.time}] ", color: pal.muted, fontSize: 10},
                   {
                     text: msg.kind == "system" ? "*** " : msg.kind == "notice" ? "! " : msg.kind == "action" ? "* ${msg.nick} " : "${msg.nick}: ",
-                    color: msg.kind == "system" ? pal.warn : msg.kind == "notice" ? pal.info : hsl(floor(hash(lower(msg.nick)) * 360), 0.72, themeMode == "light" ? 0.36 : 0.72),
+                    color: msg.kind == "system" ? pal.warn : msg.kind == "notice" ? pal.info : hsl(floor(hash(lower(msg.nick)) * 360), 0.72, nickLum),
                     bold: msg.kind == "message" || msg.kind == "action"
                   },
                   {
@@ -1174,7 +1181,7 @@ widget "OwlChat" {
                     text: "● ${u}${u == nick ? " (you)" : ""}"
                     font: mono
                     fontSize: 12.5
-                    color: hsl(floor(hash(lower(u)) * 360), 0.72, themeMode == "light" ? 0.36 : 0.72)
+                    color: hsl(floor(hash(lower(u)) * 360), 0.72, nickLum)
                     weight: 1
                     onTap: {
                       draft = draft == "" ? "@${u} " : "${draft} @${u} "
@@ -1227,6 +1234,55 @@ widget "OwlChat" {
                   }
                 }
               }
+            }
+          }
+        }
+
+        // Theme picker overlay
+        if showThemes {
+          Column {
+            fill: true
+            background: pal.bg
+            border: 1
+            borderColor: pal.accent
+            radius: 4 * corners
+            padding: 8
+            gap: 6
+            Row {
+              fill: width
+              align: center
+              gap: 6
+              Text { text: "🎨 Theme"; font: mono; fontSize: 12; bold: true; color: pal.accent; weight: 1 }
+              Text { text: "[ ${str.back} ]"; font: mono; fontSize: 10.5; color: pal.muted; onTap: showThemes = false }
+            }
+            Column {
+              weight: 1
+              fill: width
+              scroll: true
+              gap: 4
+                for th in themeList key th.id {
+                  Row {
+                    fill: width
+                    align: center
+                    gap: 8
+                    padding: [7, 5]
+                    background: themeId == th.id ? pal.mentionBg : pal.panel
+                    border: 1
+                    borderColor: themeId == th.id ? pal.accent : pal.border
+                    radius: 4 * corners
+                    onTap: { themeId = th.id; showThemes = false; haptic("light") }
+                    Row {
+                      gap: 3
+                      Box { width: 14; height: 14; radius: 3; background: th.bg; border: 1; borderColor: th.border }
+                      Box { width: 14; height: 14; radius: 3; background: th.accent }
+                      Box { width: 14; height: 14; radius: 3; background: th.panel; border: 1; borderColor: th.border }
+                    }
+                    Text { text: th.name; font: mono; fontSize: 11; color: themeId == th.id ? pal.accent : pal.fg; weight: 1 }
+                    if themeId == th.id {
+                      Text { text: "✓"; font: mono; fontSize: 11; color: pal.ok; bold: true }
+                    }
+                  }
+                }
             }
           }
         }
