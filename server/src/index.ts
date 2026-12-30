@@ -55,8 +55,8 @@ export default {
         {
           ok: true,
           service: "owlchat",
-          version: env.BUILD_BRANCH === "1.3.0" ? "1.3.0" : "1.2.7",
-          branch: env.BUILD_BRANCH ?? "main",
+          version: env.BUILD_BRANCH ?? "1.4.0",
+          branch: env.BUILD_BRANCH ?? "1.4.0",
           commit: env.BUILD_COMMIT ?? null,
           rooms: parseDefaultRooms(env.DEFAULT_ROOMS),
           languages: SUPPORTED_LANGS.length,
